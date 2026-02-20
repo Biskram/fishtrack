@@ -1,0 +1,438 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum FishingMethod {
+  SPINNING
+  FLOAT
+  BOTTOM
+}
+
+enum PhotoSource {
+  CAMERA
+  GALLERY
+}
+
+enum AccountTrustLevel {
+  NEW
+  TRUSTED
+  VERIFIED
+  LIMITED
+}
+
+enum CatchPublishStatus {
+  PRIVATE
+  PENDING
+  PUBLISHED
+}
+
+enum NotificationType {
+  LIKE
+  COMMENT
+}
+
+enum OsmElementType {
+  NODE
+  WAY
+  RELATION
+}
+
+enum HydroSource {
+  OSM
+  BDOT10K
+}
+
+enum HydroGeometryKind {
+  POLYGON
+  POLYLINE
+}
+
+enum HydroFeatureType {
+  LAKE
+  POND
+  RESERVOIR
+  RIVER
+  STREAM
+  CANAL
+  OTHER
+}
+
+model User {
+  id           String            @id @default(cuid())
+  email        String            @unique
+  username     String            @unique
+  passwordHash String
+  xp           Int               @default(0)
+  trustLevel   AccountTrustLevel @default(NEW)
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  spots                 FishingSpot[]
+  sessions              FishingSession[]
+  catches               CatchEntry[]
+  posts                 FeedPost[]
+  likes                 Like[]
+  comments              Comment[]
+  reports               FeedPostReport[]
+  ratings               SpotRating[]
+  ratingVotes           SpotRatingVote[]
+  spotRatingComments    SpotRatingComment[]
+  spotTips              SpotTip[]
+  spotTipVotes          SpotTipVote[]
+  refreshTokens         RefreshToken[]
+  savedWaters           SavedWater[]
+  following             Follow[]         @relation("FollowFollower")
+  followers             Follow[]         @relation("FollowFollowing")
+  receivedNotifications Notification[]   @relation("NotificationRecipient")
+  sentNotifications     Notification[]   @relation("NotificationActor")
+}
+
+model Follow {
+  id          String   @id @default(cuid())
+  followerId  String
+  followingId String
+  createdAt   DateTime @default(now())
+
+  follower  User @relation("FollowFollower", fields: [followerId], references: [id], onDelete: Cascade)
+  following User @relation("FollowFollowing", fields: [followingId], references: [id], onDelete: Cascade)
+
+  @@unique([followerId, followingId])
+  @@index([followerId, createdAt])
+  @@index([followingId, createdAt])
+}
+
+model Notification {
+  id          String           @id @default(cuid())
+  recipientId String
+  actorId     String
+  postId      String?
+  type        NotificationType
+  createdAt   DateTime         @default(now())
+  readAt      DateTime?
+
+  recipient User      @relation("NotificationRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  actor     User      @relation("NotificationActor", fields: [actorId], references: [id], onDelete: Cascade)
+  post      FeedPost? @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([recipientId, actorId, postId, type])
+  @@index([recipientId, createdAt])
+  @@index([recipientId, readAt])
+}
+
+model SavedWater {
+  id            String   @id @default(cuid())
+  userId        String
+  name          String
+  nameKey       String
+  // Diacritics-insensitive key (e.g. "zegrzynskie") used for matching across users.
+  nameKeySearch String?
+  spotId        String
+  centroidLat   Float
+  centroidLng   Float
+  createdAt     DateTime @default(now())
+
+  // IMPORTANT: removing a saved water must NOT delete the spot and its history.
+  spot FishingSpot @relation(fields: [spotId], references: [id], onDelete: Restrict)
+  user User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, nameKey])
+  @@index([userId, createdAt])
+  @@index([nameKey])
+  @@index([nameKeySearch])
+  @@index([spotId])
+}
+
+model FishingSpot {
+  id             String   @id @default(cuid())
+  ownerId        String
+  name           String
+  nameKey        String
+  // Diacritics-insensitive key (e.g. "zegrzynskie") used for community aggregation.
+  nameKeySearch  String?
+  // If this spot is based on a known water from HydroFeature, it points to the canonical record.
+  hydroFeatureId String?
+  lat            Float
+  lng            Float
+  region         String?
+  isPrivate      Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  owner        User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  hydroFeature HydroFeature?    @relation(fields: [hydroFeatureId], references: [id], onDelete: Restrict)
+  sessions     FishingSession[]
+  catches      CatchEntry[]
+  posts        FeedPost[]
+  ratings      SpotRating[]
+  tips         SpotTip[]
+  savedWaters  SavedWater[]
+
+  @@unique([ownerId, nameKey])
+  @@unique([ownerId, hydroFeatureId])
+  @@index([lat, lng])
+  @@index([ownerId, createdAt])
+  @@index([ownerId, isPrivate])
+  @@index([nameKeySearch])
+  @@index([hydroFeatureId])
+}
+
+model WaterBody {
+  id        String         @id @default(cuid())
+  osmType   OsmElementType
+  osmId     String
+  name      String?
+  waterType String?
+  lat       Float
+  lng       Float
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  @@unique([osmType, osmId], name: "osmType_osmId")
+  @@index([lat, lng])
+  @@index([name])
+}
+
+model HydroFeature {
+  id           String            @id @default(cuid())
+  source       HydroSource
+  externalId   String
+  name         String?
+  featureType  HydroFeatureType
+  geometryKind HydroGeometryKind
+  bboxMinLat   Float
+  bboxMinLng   Float
+  bboxMaxLat   Float
+  bboxMaxLng   Float
+  centroidLat  Float
+  centroidLng  Float
+  geom         Json
+  geomLow      Json?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  spots FishingSpot[]
+
+  @@unique([source, externalId])
+  @@index([bboxMinLat, bboxMaxLat])
+  @@index([bboxMinLng, bboxMaxLng])
+  @@index([centroidLat, centroidLng])
+  @@index([name])
+}
+
+model FishingSession {
+  id        String         @id @default(cuid())
+  userId    String
+  spotId    String
+  method    FishingMethod?
+  startedAt DateTime       @default(now())
+  endedAt   DateTime?
+  shared    Boolean        @default(false)
+
+  user    User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  spot    FishingSpot  @relation(fields: [spotId], references: [id], onDelete: Cascade)
+  catches CatchEntry[]
+
+  @@index([userId, startedAt])
+  @@index([spotId, startedAt])
+}
+
+model CatchEntry {
+  id                 String             @id @default(cuid())
+  userId             String
+  sessionId          String
+  spotId             String
+  method             FishingMethod
+  fish               String
+  quantity           Int                @default(1)
+  photoUrl           String?
+  photoSource        PhotoSource        @default(CAMERA)
+  sharedPublic       Boolean            @default(false)
+  publishStatus      CatchPublishStatus @default(PRIVATE)
+  publishRequestedAt DateTime?
+  publishMessage     String?
+  photoHash          String?
+  shareXpGranted     Boolean            @default(false)
+  lengthCm           Int?
+  weightKg           Float?
+  baitType           String?
+  baitColor          String?
+  countedForStats    Boolean            @default(false)
+  createdAt          DateTime           @default(now())
+
+  user    User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session FishingSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  spot    FishingSpot    @relation(fields: [spotId], references: [id], onDelete: Cascade)
+  post    FeedPost?
+
+  @@index([spotId, createdAt])
+  @@index([userId, createdAt])
+}
+
+model FeedPost {
+  id          String   @id @default(cuid())
+  userId      String
+  spotId      String
+  catchId     String?  @unique
+  fish        String
+  photoUrl    String
+  lengthCm    Int?
+  weightKg    Float?
+  createdAt   DateTime @default(now())
+  xp10Granted Boolean  @default(false)
+  xp25Granted Boolean  @default(false)
+  xp50Granted Boolean  @default(false)
+
+  user          User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  spot          FishingSpot      @relation(fields: [spotId], references: [id], onDelete: Cascade)
+  catch         CatchEntry?      @relation(fields: [catchId], references: [id], onDelete: SetNull)
+  likes         Like[]
+  comments      Comment[]
+  reports       FeedPostReport[]
+  notifications Notification[]
+
+  @@index([createdAt])
+  @@index([spotId, createdAt])
+}
+
+model Like {
+  id        String   @id @default(cuid())
+  userId    String
+  postId    String
+  xpGranted Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post FeedPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, postId])
+  @@index([postId])
+}
+
+model Comment {
+  id        String   @id @default(cuid())
+  userId    String
+  postId    String
+  text      String
+  createdAt DateTime @default(now())
+
+  user User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post FeedPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@index([postId, createdAt])
+}
+
+model FeedPostReport {
+  id        String   @id @default(cuid())
+  userId    String
+  postId    String
+  reason    String?
+  createdAt DateTime @default(now())
+
+  user User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post FeedPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, postId])
+  @@index([postId, createdAt])
+  @@index([userId, createdAt])
+}
+
+model SpotRating {
+  id        String   @id @default(cuid())
+  userId    String
+  spotId    String
+  cleanliness   Int
+  bites         Int
+  fishCondition Int
+  access        Int
+  quiet         Int
+  fishingSpots  Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user  User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  spot  FishingSpot       @relation(fields: [spotId], references: [id], onDelete: Cascade)
+  votes SpotRatingVote[]
+  comments SpotRatingComment[]
+
+  @@unique([userId, spotId])
+  @@index([spotId])
+}
+
+model SpotRatingVote {
+  id        String   @id @default(cuid())
+  ratingId  String
+  userId    String
+  helpful   Boolean
+  createdAt DateTime @default(now())
+
+  rating SpotRating @relation(fields: [ratingId], references: [id], onDelete: Cascade)
+  user   User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([ratingId, userId])
+  @@index([ratingId])
+  @@index([userId])
+}
+
+model SpotRatingComment {
+  id        String   @id @default(cuid())
+  ratingId  String
+  userId    String
+  text      String
+  createdAt DateTime @default(now())
+
+  rating SpotRating @relation(fields: [ratingId], references: [id], onDelete: Cascade)
+  user   User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([ratingId, createdAt])
+  @@index([userId, createdAt])
+}
+
+model SpotTip {
+  id        String   @id @default(cuid())
+  spotId    String
+  userId    String
+  text      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  spot   FishingSpot  @relation(fields: [spotId], references: [id], onDelete: Cascade)
+  user   User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  votes  SpotTipVote[]
+
+  @@index([spotId, createdAt])
+  @@index([userId, createdAt])
+}
+
+model SpotTipVote {
+  id        String   @id @default(cuid())
+  tipId     String
+  userId    String
+  helpful   Boolean
+  createdAt DateTime @default(now())
+
+  tip  SpotTip @relation(fields: [tipId], references: [id], onDelete: Cascade)
+  user User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([tipId, userId])
+  @@index([tipId])
+  @@index([userId])
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String
+  createdAt DateTime  @default(now())
+  expiresAt DateTime
+  revokedAt DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}

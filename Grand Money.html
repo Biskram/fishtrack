@@ -1,0 +1,50 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <meta
+            name="viewport"
+            content="minimal-ui,width=device-width,height=device-height,initial-scale=1,maximum-scale=1,user-scalable=0"
+        />
+        <link rel="stylesheet" type="text/css" href="Css/neo-grandmoney-all.min.css?_t=20251213081202">
+        <title>Grand Money</title>
+    </head>
+    <body style="background-color: #000000" language="en">
+        <div id="ambientBackground">
+            <div id="ambientBackgroundBase" class="base"></div>
+            <div id="ambientBackgroundTransition" class="base"></div>
+        </div>
+        <div id="root">
+            <canvas id="canvas" style="display: none"></canvas>
+            <div class="loading" id="loading" style="display: block">
+                <div class="cssCommon loadingLogo"></div>
+                <div class="loadingInfo">
+                    <div class="gameTitle" id="gameTitle">Grand Money<sup>TM</sup></div>
+                    <div class="progressBar" id="progressBarCont" style="display: none">
+                        <div class="progressBarOverlay" id="progressBar" style="width: 0%"></div>
+                    </div>
+                    <div class="progressNumber" id="progressNumber">
+                        <span class="loadingText"
+                            >Loading core<span class="dot">.</span><span class="dot">.</span
+                            ><span class="dot">.</span></span
+                        >
+                    </div>
+                </div>
+                <div class="loadingIcons">
+                    <div class="cssCommon loadingIcons_1"></div>
+                    <div class="cssCommon loadingIcons_2"></div>
+                </div>
+            </div>
+            <div id="screen" class="screen"></div>
+        </div>
+        <script type="text/javascript">
+            window["CHANNEL"] = "desktop";
+            window["QUALITY"] = "HD";
+            window["NEO-DOM-LOGGER"] = false;
+            window["UI-VERSION"] = 4;
+            function scale(){var qualities={"FHD":{width:1920,height:1080},"HD":{width:1280,height:720},"QHD":{width:960,height:540}};var quality=qualities[window['QUALITY']];var root=document.getElementById('root');var ratioWidth=(window.innerWidth/quality.width);var ratioHeight=(window.innerHeight/quality.height);var top=-(quality.height-window.innerHeight)/2;var left=-(quality.width-window.innerWidth)/2;root.style.transform='scale('+(ratioWidth<ratioHeight?ratioWidth:ratioHeight)+')';root.style.top=top.toString()+'px';root.style.left=left.toString()+'px';}; scale();window.onresize=scale;
+        </script>
+        <script type="text/javascript" src="scripts/vendors.min.js?_t=20251213081202" defer></script>
+	<script type="text/javascript" src="scripts/neo-grandmoney-all.min.js?_t=20251213081202" defer></script>
+    </body>
+</html>

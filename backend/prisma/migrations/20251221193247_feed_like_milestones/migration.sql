@@ -1,0 +1,4 @@
+-- AlterTable
+ALTER TABLE "FeedPost" ADD COLUMN     "xp10Granted" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN     "xp25Granted" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN     "xp50Granted" BOOLEAN NOT NULL DEFAULT false;

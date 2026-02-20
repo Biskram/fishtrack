@@ -1,0 +1,15 @@
+services:
+  db:
+    image: imresamu/postgis:16-3.4-alpine
+    container_name: fishtrack-db
+    environment:
+      POSTGRES_USER: fishtrack
+      POSTGRES_PASSWORD: fishtrack
+      POSTGRES_DB: fishtrack
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data_postgis:/var/lib/postgresql/data
+
+volumes:
+  pg_data_postgis:
