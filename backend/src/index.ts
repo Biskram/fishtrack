@@ -3,6 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import rateLimit from 'express-rate-limit';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -16,7 +17,13 @@ import { ensureHydroLinkBackfill } from './services/hydroLinkBackfill.js';
 const app = express();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const adminStaticDir = path.resolve(__dirname, '../public/admin');
+const adminStaticDirCandidates = [
+  path.resolve(__dirname, '../public/admin'),
+  path.resolve(__dirname, '../../public/admin'),
+];
+const adminStaticDir =
+  adminStaticDirCandidates.find((p) => fs.existsSync(p)) ??
+  adminStaticDirCandidates[0];
 
 app.use(helmet());
 app.use(
