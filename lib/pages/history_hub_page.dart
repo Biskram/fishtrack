@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_animate/flutter_animate.dart';
+import 'package:lucide_flutter/lucide_flutter.dart';
+
+import '../models/spot.dart';
 import '../services/app_state.dart';
+import '../services/app_shell_actions.dart';
 import '../utils/constants.dart';
 import '../utils/image_providers.dart';
 import '../widgets/app_gradient_card.dart';
 import '../widgets/app_gradient_button.dart';
 import 'fishdex_page.dart';
-import 'my_catches_page.dart';
 import 'session_summary_page.dart';
 
 class HistoryHubPage extends StatefulWidget {
@@ -18,104 +22,132 @@ class HistoryHubPage extends StatefulWidget {
 class _HistoryHubPageState extends State<HistoryHubPage> {
   int? _tab; // null = wybór, 0 = Moje wpisy, 1 = FishDex
 
+  bool _handleScroll(ScrollNotification notification) {
+    if (_tab == null) return false;
+    if (notification.metrics.axis != Axis.vertical) return false;
+    if (notification is ScrollUpdateNotification ||
+        notification is OverscrollNotification) {
+      final offset = notification.metrics.pixels;
+      // In historii: chowamy od razu po minimalnym scrollu w dół,
+      // pokazujemy dopiero gdy użytkownik wróci na samą górę listy.
+      AppShellActions.setShellTopBarVisible?.call(offset <= 0.5);
+    }
+    return false;
+  }
+
+  void _setTab(int? value) {
+    setState(() {
+      _tab = value;
+    });
+    AppShellActions.setShellTopBarVisible?.call(true);
+  }
+
+  @override
+  void dispose() {
+    AppShellActions.setShellTopBarVisible?.call(true);
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            const Color(0xFF061A3A).withValues(alpha: 0.35),
-            AppColors.background,
-          ],
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
+    return NotificationListener<ScrollNotification>(
+      onNotification: _handleScroll,
+      child: Container(
+        decoration: const BoxDecoration(
+          color: Color(0xFF0F172A),
         ),
-      ),
-      child: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-              child: Row(
+        child: SafeArea(
+          child: Stack(
+            children: [
+              Column(
                 children: [
-                  Text(
-                    'Historia',
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w900,
+                  const SizedBox(height: 8),
+                  if (_tab == null) ...[
+                    const SizedBox(height: 4),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                      child: Column(
+                        children: [
+                          _HistoryChoiceButton(
+                            label: 'Moje wpisy',
+                            subtitle: 'Sesje, zdjęcia i statystyki',
+                            icon: LucideIcons.anchor,
+                            onTap: () => _setTab(0),
+                          ),
+                          const SizedBox(height: 12),
+                          _HistoryChoiceButton(
+                            label: 'FishDex',
+                            subtitle: 'Gatunki, rekordy i postęp',
+                            icon: LucideIcons.bookOpen,
+                            onTap: () => _setTab(1),
+                          ),
+                        ],
+                      )
+                          .animate()
+                          .fadeIn(duration: 220.ms, curve: Curves.easeOutCubic)
+                          .slideY(begin: 0.04, end: 0, curve: Curves.easeOutCubic),
                     ),
-                  ),
-                  const Spacer(),
-                  if (_tab != null)
-                    IconButton(
-                      tooltip: 'Zmień widok',
-                      icon: const Icon(Icons.grid_view_rounded),
-                      onPressed: () => setState(() => _tab = null),
+                  ] else ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                      child: Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.05),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.08),
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.22),
+                              blurRadius: 16,
+                              offset: const Offset(0, 8),
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: _HistoryToggleButton(
+                                label: 'Moje wpisy',
+                                icon: LucideIcons.scrollText,
+                                selected: _tab == 0,
+                                onTap: () => _setTab(0),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: _HistoryToggleButton(
+                                label: 'FishDex',
+                                icon: LucideIcons.bookOpen,
+                                selected: _tab == 1,
+                                onTap: () => _setTab(1),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
+                    Expanded(
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeOutCubic,
+                        child: _tab == 0
+                            ? ListView(
+                                key: const ValueKey('catches'),
+                                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                                children: const [_MyCatchesOverview()],
+                              )
+                            : const FishDexPage(key: ValueKey('dex')),
+                      ),
+                    ),
+                  ],
                 ],
               ),
-            ),
-            if (_tab == null) ...[
-              const SizedBox(height: 4),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                child: Column(
-                  children: [
-                    _HistoryChoiceButton(
-                      label: 'Moje wpisy',
-                      subtitle: 'Sesje, zdjęcia i statystyki',
-                      icon: Icons.anchor_rounded,
-                      onTap: () => setState(() => _tab = 0),
-                    ),
-                    const SizedBox(height: 12),
-                    _HistoryChoiceButton(
-                      label: 'FishDex',
-                      subtitle: 'Gatunki, rekordy i postęp',
-                      icon: Icons.menu_book_rounded,
-                      onTap: () => setState(() => _tab = 1),
-                    ),
-                  ],
-                ),
-              ),
-            ] else ...[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: _HistoryToggleButton(
-                        label: 'Moje wpisy',
-                        selected: _tab == 0,
-                        onTap: () => setState(() => _tab = 0),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _HistoryToggleButton(
-                        label: 'FishDex',
-                        selected: _tab == 1,
-                        onTap: () => setState(() => _tab = 1),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 220),
-                  switchInCurve: Curves.easeOutCubic,
-                  switchOutCurve: Curves.easeOutCubic,
-                  child: _tab == 0
-                      ? ListView(
-                          key: const ValueKey('catches'),
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                          children: const [_MyCatchesOverview()],
-                        )
-                      : const FishDexPage(key: ValueKey('dex')),
-                ),
-              ),
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -142,7 +174,7 @@ class _HistoryChoiceButton extends StatelessWidget {
       padding: const EdgeInsets.all(14),
       borderRadius: BorderRadius.circular(18),
       gradient: const LinearGradient(
-        colors: [AppColors.accentBlue, AppColors.primary],
+        colors: [Color(0xFF7AA4FF), Color(0xFF6B95FF)],
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
       ),
@@ -155,7 +187,7 @@ class _HistoryChoiceButton extends StatelessWidget {
               color: Colors.white.withValues(alpha: 0.16),
               borderRadius: BorderRadius.circular(14),
             ),
-            child: Icon(icon, color: Colors.white),
+            child: Icon(icon, color: Colors.white, size: 20),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -182,7 +214,7 @@ class _HistoryChoiceButton extends StatelessWidget {
             ),
           ),
           Icon(
-            Icons.chevron_right,
+            LucideIcons.chevronRight,
             color: Colors.white.withValues(alpha: 0.8),
           ),
         ],
@@ -193,39 +225,75 @@ class _HistoryChoiceButton extends StatelessWidget {
 
 class _HistoryToggleButton extends StatelessWidget {
   final String label;
+  final IconData icon;
   final bool selected;
   final VoidCallback onTap;
 
   const _HistoryToggleButton({
     required this.label,
+    required this.icon,
     required this.selected,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return AppGradientButton(
-      onPressed: onTap,
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      gradient: selected
-          ? const LinearGradient(
-              colors: [AppColors.accentBlue, AppColors.primary],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            )
-          : LinearGradient(
-              colors: [
-                AppColors.surface2,
-                AppColors.surface2.withValues(alpha: 0.9),
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOutCubic,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        gradient: selected
+            ? const LinearGradient(
+                colors: [Color(0xFF7AA4FF), Color(0xFF6B95FF)],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              )
+            : null,
+        color: selected ? null : Colors.white.withValues(alpha: 0.02),
+        border: Border.all(
+          color: selected
+              ? Colors.white.withValues(alpha: 0.18)
+              : Colors.white.withValues(alpha: 0.05),
+        ),
+        boxShadow: selected
+            ? [
+                BoxShadow(
+                  color: const Color(0xFF749EFE).withValues(alpha: 0.22),
+                  blurRadius: 14,
+                  offset: const Offset(0, 6),
+                ),
+              ]
+            : null,
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  icon,
+                  size: 16,
+                  color: selected
+                      ? Colors.white
+                      : Colors.white.withValues(alpha: 0.78),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  label,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: selected ? 1 : 0.82),
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
               ],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
             ),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: Colors.white.withValues(alpha: selected ? 1 : 0.82),
-          fontWeight: FontWeight.w900,
+          ),
         ),
       ),
     );
@@ -235,156 +303,68 @@ class _HistoryToggleButton extends StatelessWidget {
 class _MyCatchesOverview extends StatelessWidget {
   const _MyCatchesOverview();
 
-  List<CaughtFish> _recentPhotos(AppState state, {int limit = 10}) {
-    final list = state.catches
-        .where((c) => (c.photoUrl ?? '').trim().isNotEmpty)
-        .toList(growable: false);
-    list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-    return list.take(limit).toList(growable: false);
-  }
+  List<_OverviewTripGroup> _buildGroupedTrips(AppState state) {
+    final catchesBySession = <String, List<CaughtFish>>{};
+    for (final c in state.catches) {
+      catchesBySession.putIfAbsent(c.sessionId, () => <CaughtFish>[]).add(c);
+    }
 
-  int _countCatchesInLastDays(AppState state, int days) {
-    final from = DateTime.now().subtract(Duration(days: days));
-    return state.catches.where((c) => c.createdAt.isAfter(from)).fold<int>(
-      0,
-      (sum, c) => sum + c.quantity,
-    );
-  }
+    final sessions = state.sessions
+        .where((s) => (catchesBySession[s.id]?.isNotEmpty ?? false))
+        .toList()
+      ..sort((a, b) => a.startedAt.compareTo(b.startedAt));
 
-  int _countSessionsInLastDays(AppState state, int days) {
-    final from = DateTime.now().subtract(Duration(days: days));
-    return state.sessions.where((s) => s.startedAt.isAfter(from)).length;
-  }
+    const mergeGap = Duration(hours: 12);
+    final groups = <_OverviewTripGroup>[];
 
-  void _openPhoto(BuildContext context, String url) {
-    showDialog<void>(
-      context: context,
-      builder: (_) => Dialog(
-        backgroundColor: Colors.transparent,
-        insetPadding: const EdgeInsets.all(14),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(18),
-          child: AspectRatio(
-            aspectRatio: 1,
-            child: Image(image: appImageProvider(url), fit: BoxFit.cover),
+    for (final s in sessions) {
+      final sessionCatches =
+          List<CaughtFish>.from(catchesBySession[s.id] ?? const <CaughtFish>[])
+            ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+      if (sessionCatches.isEmpty) continue;
+
+      final startAt = sessionCatches.first.createdAt;
+      final endAt = sessionCatches.last.createdAt;
+
+      final last = groups.isEmpty ? null : groups.last;
+      final sameSpot = last != null && last.spot.id == s.spot.id;
+      final gap = last == null ? null : startAt.difference(last.endedAt);
+      final canMerge = sameSpot && gap != null && gap <= mergeGap;
+
+      if (canMerge) {
+        last.sessions.add(s);
+        last.catches.addAll(sessionCatches);
+        if (startAt.isBefore(last.startedAt)) last.startedAt = startAt;
+        if (endAt.isAfter(last.endedAt)) last.endedAt = endAt;
+      } else {
+        groups.add(
+          _OverviewTripGroup(
+            spot: s.spot,
+            sessions: <FishingSession>[s],
+            catches: <CaughtFish>[...sessionCatches],
+            startedAt: startAt,
+            endedAt: endAt,
           ),
-        ),
-      ),
-    );
+        );
+      }
+    }
+
+    for (final g in groups) {
+      g.sessions.sort((a, b) => b.startedAt.compareTo(a.startedAt));
+      g.catches.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    }
+
+    return groups.reversed.toList(growable: false);
   }
 
   @override
   Widget build(BuildContext context) {
     final state = AppStateScope.of(context);
-    final sessions = state.sessions;
-    final recent = _recentPhotos(state, limit: 8);
-
-    final sessionsWeek = _countSessionsInLastDays(state, 7);
-    final sessionsPrevWeek = _countSessionsInLastDays(state, 14) - sessionsWeek;
-    final fishWeek = _countCatchesInLastDays(state, 7);
-    final fishPrevWeek = _countCatchesInLastDays(state, 14) - fishWeek;
-
-    final deltaSessions = (sessionsWeek - sessionsPrevWeek);
-    final deltaFish = (fishWeek - fishPrevWeek);
-
-    final catchesBySession = <String, List<CaughtFish>>{};
-    for (final c in state.catches) {
-      catchesBySession.putIfAbsent(c.sessionId, () => []).add(c);
-    }
-
-    final sessionsSorted = List<FishingSession>.from(sessions)
-      ..sort((a, b) => b.startedAt.compareTo(a.startedAt));
+    final groupedTrips = _buildGroupedTrips(state);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: _StatCard(
-                title: 'Wszystkie sesje',
-                value: '${sessions.length}',
-                delta: deltaSessions == 0
-                    ? '0 w tym tyg.'
-                    : '${deltaSessions > 0 ? '+' : ''}$deltaSessions w tym tyg.',
-                icon: Icons.anchor_rounded,
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _StatCard(
-                title: 'Złowione ryby',
-                value: '${state.catches.length}',
-                delta: deltaFish == 0
-                    ? '0 w tym tyg.'
-                    : '${deltaFish > 0 ? '+' : ''}$deltaFish w tym tyg.',
-                icon: Icons.catching_pokemon_rounded,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                'Ostatnie zdjęcia',
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w900,
-                ),
-              ),
-            ),
-            if (state.catches.isNotEmpty)
-              GestureDetector(
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => const MyCatchesPage()),
-                ),
-                child: Text(
-                  'Zobacz wszystkie',
-                  style: TextStyle(
-                    color: AppColors.primary.withValues(alpha: 0.95),
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        if (recent.isEmpty)
-          const AppGradientCard(
-            child: Text(
-              'Brak zdjęć w historii.',
-              style: TextStyle(color: AppColors.textSecondary),
-            ),
-          )
-        else
-          SizedBox(
-            height: 88,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: recent.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 10),
-              itemBuilder: (context, i) {
-                final c = recent[i];
-                final url = c.photoUrl!.trim();
-                return GestureDetector(
-                  onTap: () => _openPhoto(context, url),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(16),
-                    child: AspectRatio(
-                      aspectRatio: 1,
-                      child: Image(
-                        image: appThumbnailProvider(url, maxWidth: 320),
-                        fit: BoxFit.cover,
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-        const SizedBox(height: 16),
         Text(
           'Historia wypraw',
           style: Theme.of(context).textTheme.titleMedium?.copyWith(
@@ -393,7 +373,7 @@ class _MyCatchesOverview extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 10),
-        if (sessionsSorted.isEmpty)
+        if (groupedTrips.isEmpty)
           const AppGradientCard(
             child: Text(
               'Brak zapisanych wpisów.',
@@ -401,98 +381,67 @@ class _MyCatchesOverview extends StatelessWidget {
             ),
           )
         else
-          for (final s in sessionsSorted.take(30)) ...[
-            _SessionTile(
-              session: s,
-              catches: catchesBySession[s.id] ?? const [],
-              onOpen: () {
-                final catches = catchesBySession[s.id] ?? const [];
-                final result = EndSessionResult(
-                  session: s,
-                  catches: catches,
-                  xpGained: (s.xpAtEnd == null)
-                      ? 0
-                      : ((s.xpAtEnd! - s.xpAtStart).clamp(0, 1 << 30)),
-                  rewardPrompt: null,
-                );
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => SessionSummaryPage(result: result),
-                  ),
-                );
-              },
-            ),
+          for (final trip in groupedTrips.take(30)) ...[
+            () {
+              final latestSession = trip.sessions.first;
+              final syntheticSession = trip.sessions.length == 1
+                  ? latestSession
+                  : FishingSession(
+                      id: '${latestSession.id}::merged',
+                      spot: latestSession.spot,
+                      method: '',
+                      startedAt: trip.startedAt,
+                      endedAt: trip.endedAt,
+                      shared: trip.sessions.any((s) => s.shared),
+                      xpAtStart: latestSession.xpAtStart,
+                      xpAtEnd: latestSession.xpAtEnd,
+                    );
+              final catches = List<CaughtFish>.from(trip.catches);
+              return _SessionTile(
+                session: syntheticSession,
+                catches: catches,
+                onOpen: () {
+                  final result = EndSessionResult(
+                    session: syntheticSession,
+                    catches: catches,
+                    xpGained: (syntheticSession.xpAtEnd == null)
+                        ? 0
+                        : ((syntheticSession.xpAtEnd! - syntheticSession.xpAtStart)
+                            .clamp(0, 1 << 30)),
+                    rewardPrompt: null,
+                  );
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => SessionSummaryPage(result: result),
+                    ),
+                  );
+                },
+              );
+            }(),
             const SizedBox(height: 10),
           ],
       ],
-    );
+    )
+        .animate()
+        .fadeIn(duration: 220.ms, curve: Curves.easeOutCubic)
+        .slideY(begin: 0.03, end: 0, curve: Curves.easeOutCubic);
   }
 }
 
-class _StatCard extends StatelessWidget {
-  final String title;
-  final String value;
-  final String delta;
-  final IconData icon;
+class _OverviewTripGroup {
+  final FishingSpot spot;
+  final List<FishingSession> sessions;
+  final List<CaughtFish> catches;
+  DateTime startedAt;
+  DateTime endedAt;
 
-  const _StatCard({
-    required this.title,
-    required this.value,
-    required this.delta,
-    required this.icon,
+  _OverviewTripGroup({
+    required this.spot,
+    required this.sessions,
+    required this.catches,
+    required this.startedAt,
+    required this.endedAt,
   });
-
-  @override
-  Widget build(BuildContext context) {
-    return AppGradientCard(
-      padding: const EdgeInsets.all(14),
-      child: Stack(
-        children: [
-          Positioned(
-            right: 0,
-            top: 0,
-            child: Icon(
-              icon,
-              size: 48,
-              color: AppColors.primary.withValues(alpha: 0.25),
-            ),
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.82),
-                  fontWeight: FontWeight.w800,
-                  fontSize: 12,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                value,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w900,
-                  fontSize: 26,
-                  height: 1.0,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                delta,
-                style: TextStyle(
-                  color: AppColors.primary.withValues(alpha: 0.95),
-                  fontWeight: FontWeight.w900,
-                  fontSize: 12,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 class _SessionTile extends StatelessWidget {
@@ -509,7 +458,6 @@ class _SessionTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final date = session.startedAt;
-    final method = session.method;
     final totalFish = catches.fold<int>(0, (s, c) => s + c.quantity);
 
     String fmtDate(DateTime d) {
@@ -530,15 +478,6 @@ class _SessionTile extends StatelessWidget {
       return '${d.day} ${months[d.month - 1]} ${d.year}';
     }
 
-    String fmtDuration() {
-      final end = session.endedAt ?? DateTime.now();
-      final dur = end.difference(session.startedAt);
-      final h = dur.inHours;
-      final m = dur.inMinutes.remainder(60);
-      if (h <= 0) return '$m min';
-      return '${h}h ${m}m';
-    }
-
     String? photo;
     for (final c in catches) {
       final u = (c.photoUrl ?? '').trim();
@@ -546,16 +485,6 @@ class _SessionTile extends StatelessWidget {
       photo = u;
       break;
     }
-
-    final primaryFish = () {
-      final counts = <String, int>{};
-      for (final c in catches) {
-        counts.update(c.fish, (v) => v + c.quantity, ifAbsent: () => c.quantity);
-      }
-      final entries = counts.entries.toList()
-        ..sort((a, b) => b.value.compareTo(a.value));
-      return entries.isEmpty ? null : entries.first.key;
-    }();
 
     return Material(
       color: Colors.transparent,
@@ -565,19 +494,21 @@ class _SessionTile extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: AppColors.surface2,
+            color: const Color(0xFF101726),
             borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.09)),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.22),
+                color: const Color(0xFF1E3A8A).withValues(alpha: 0.12),
                 blurRadius: 18,
-                offset: const Offset(0, 10),
+                offset: const Offset(0, 8),
               ),
             ],
           ),
-          child: Row(
+          child: Stack(
             children: [
+              Row(
+                children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(14),
                 child: photo == null || photo.isEmpty
@@ -586,7 +517,7 @@ class _SessionTile extends StatelessWidget {
                         height: 68,
                         color: AppColors.surface,
                         child: Icon(
-                          Icons.photo,
+                          LucideIcons.image,
                           color: Colors.white.withValues(alpha: 0.28),
                         ),
                       )
@@ -602,68 +533,68 @@ class _SessionTile extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      fmtDate(date),
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.70),
-                        fontWeight: FontWeight.w800,
-                        fontSize: 12,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      session.spot.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w900,
-                      ),
+                    Row(
+                      children: [
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF7AA4FF),
+                            shape: BoxShape.circle,
+                            boxShadow: [
+                              BoxShadow(
+                                color: const Color(0xFF7AA4FF).withValues(alpha: 0.45),
+                                blurRadius: 8,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            session.spot.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        _HistoryOutlineChip(label: '$totalFish szt.'),
+                      ],
                     ),
                     const SizedBox(height: 6),
                     Row(
                       children: [
-                        _Pill(
-                          label: method.isEmpty ? '—' : method,
-                          color: AppColors.primary,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          '${fmtDuration()}  •  $totalFish szt.',
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.72),
-                            fontWeight: FontWeight.w700,
-                            fontSize: 12,
-                          ),
+                        _HistoryOutlineChip(
+                          label: fmtDate(date),
+                          icon: LucideIcons.calendar,
                         ),
                       ],
                     ),
-                    if (primaryFish != null) ...[
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          Text(
-                            'Gatunki',
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.45),
-                              fontWeight: FontWeight.w800,
-                              fontSize: 12,
-                            ),
-                          ),
-                          const Spacer(),
-                          Text(
-                            primaryFish,
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.78),
-                              fontWeight: FontWeight.w800,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
                   ],
                 ),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: const Color(0xFF7AA4FF).withValues(alpha: 0.45),
+                  ),
+                  color: const Color(0xFF7AA4FF).withValues(alpha: 0.10),
+                ),
+                child: const Icon(
+                  LucideIcons.chevronRight,
+                  size: 16,
+                  color: Color(0xFF7AA4FF),
+                ),
+              ),
+                ],
               ),
             ],
           ),
@@ -673,28 +604,42 @@ class _SessionTile extends StatelessWidget {
   }
 }
 
-class _Pill extends StatelessWidget {
+class _HistoryOutlineChip extends StatelessWidget {
   final String label;
-  final Color color;
+  final IconData? icon;
 
-  const _Pill({required this.label, required this.color});
+  const _HistoryOutlineChip({
+    required this.label,
+    this.icon,
+  });
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.18),
+        color: const Color(0xFF7AA4FF).withValues(alpha: 0.10),
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: color.withValues(alpha: 0.35)),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: color.withValues(alpha: 0.95),
-          fontWeight: FontWeight.w900,
-          fontSize: 11,
+        border: Border.all(
+          color: const Color(0xFF7AA4FF).withValues(alpha: 0.42),
         ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 12, color: const Color(0xFFBFD3FF)),
+            const SizedBox(width: 5),
+          ],
+          Text(
+            label,
+            style: const TextStyle(
+              color: Color(0xFFDCE8FF),
+              fontWeight: FontWeight.w800,
+              fontSize: 11,
+            ),
+          ),
+        ],
       ),
     );
   }

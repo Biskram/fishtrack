@@ -26,17 +26,27 @@ class AppGradientCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    final resolvedBackground = backgroundColor == AppColors.surface2
+        ? chrome.cardBackground
+        : backgroundColor;
+    final resolvedBorder = borderColor == const Color(0xFF4D4D4D)
+        ? chrome.cardBorder
+        : borderColor;
+    final useCustomGradient = backgroundColor == AppColors.surface2;
+    final resolvedGradient = useCustomGradient ? gradient : null;
     return Material(
-      color: backgroundColor,
+      color: resolvedBackground,
       borderRadius: borderRadius,
       child: Ink(
         decoration: BoxDecoration(
-          color: backgroundColor,
+          color: resolvedBackground,
+          gradient: resolvedGradient,
           borderRadius: borderRadius,
-          border: borderColor == null ? null : Border.all(color: borderColor!),
+          border: resolvedBorder == null ? null : Border.all(color: resolvedBorder),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.35),
+              color: chrome.favoriteSpotShadow.withValues(alpha: 0.42),
               blurRadius: 18,
               offset: const Offset(0, 10),
             ),

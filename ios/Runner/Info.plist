@@ -28,6 +28,14 @@
 	<true/>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Potrzebujemy lokalizacji, aby pokazać pobliskie łowiska i lokalny feed.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Potrzebujemy lokalizacji, aby pokazać pobliskie łowiska i lokalny feed podczas korzystania z aplikacji.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Potrzebujemy aparatu, żeby dodać zdjęcie złowionej ryby.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Potrzebujemy dostępu do galerii, żeby wybrać zdjęcie ryby.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Potrzebujemy zapisu do galerii, jeśli chcesz zachować zdjęcia z aplikacji.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>

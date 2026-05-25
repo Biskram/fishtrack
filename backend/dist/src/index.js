@@ -3,6 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import rateLimit from 'express-rate-limit';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { env } from './config.js';
@@ -12,9 +13,17 @@ import { ensureDevSeed } from './services/devSeed.js';
 import { ensureNameKeySearchBackfill } from './services/nameKeySearch.js';
 import { ensureHydroLinkBackfill } from './services/hydroLinkBackfill.js';
 const app = express();
+app.set('trust proxy', true);
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const adminStaticDir = path.resolve(__dirname, '../public/admin');
+const uploadsDir = path.resolve(env.UPLOAD_DIR);
+const adminStaticDirCandidates = [
+    path.resolve(__dirname, '../public/admin'),
+    path.resolve(__dirname, '../../public/admin'),
+];
+const adminStaticDir = adminStaticDirCandidates.find((p) => fs.existsSync(p)) ??
+    adminStaticDirCandidates[0];
+fs.mkdirSync(path.join(uploadsDir, 'catches'), { recursive: true });
 app.use(helmet());
 app.use(cors({
     origin: env.CORS_ORIGIN === '*' ? true : env.CORS_ORIGIN.split(','),
@@ -30,6 +39,7 @@ app.use(rateLimit({
 }));
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
 app.use('/api', apiRouter);
+app.use('/uploads', express.static(uploadsDir));
 app.use('/admin', express.static(adminStaticDir));
 app.use(errorHandler);
 app.listen(env.PORT, env.HOST, () => {
@@ -40,11 +50,13 @@ ensureDevSeed().catch((e) => {
     // eslint-disable-next-line no-console
     console.warn('Dev seed failed:', e);
 });
-ensureNameKeySearchBackfill().catch((e) => {
-    // eslint-disable-next-line no-console
-    console.warn('nameKeySearch backfill failed:', e);
-});
-ensureHydroLinkBackfill().catch((e) => {
-    // eslint-disable-next-line no-console
-    console.warn('hydro link backfill failed:', e);
-});
+if (env.NODE_ENV === 'development' || env.RUN_STARTUP_BACKFILLS) {
+    ensureNameKeySearchBackfill().catch((e) => {
+        // eslint-disable-next-line no-console
+        console.warn('nameKeySearch backfill failed:', e);
+    });
+    ensureHydroLinkBackfill().catch((e) => {
+        // eslint-disable-next-line no-console
+        console.warn('hydro link backfill failed:', e);
+    });
+}

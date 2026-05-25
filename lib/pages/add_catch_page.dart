@@ -1,12 +1,17 @@
+import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../models/spot.dart';
 import '../services/api_service.dart';
 import '../services/app_shell_actions.dart';
 import '../services/app_state.dart';
+import '../ui/app_theme.dart';
 import '../utils/constants.dart';
 import '../utils/app_config.dart';
 import '../utils/image_providers.dart';
@@ -30,9 +35,14 @@ class AddCatchPage extends StatefulWidget {
 
 class _AddCatchPageState extends State<AddCatchPage> {
   final ApiService _api = ApiService();
+  final ImagePicker _imagePicker = ImagePicker();
   final _formKey = GlobalKey<FormState>();
+  final ScrollController _scrollController = ScrollController();
+  final GlobalKey _optionalSectionKey = GlobalKey();
+  bool _didAutoAdvanceToOptional = false;
 
   String _fish = _fishOptions.first;
+  bool _fishPicked = false;
 
   final _photoUrl = TextEditingController();
   String _photoSource = 'CAMERA';
@@ -46,10 +56,13 @@ class _AddCatchPageState extends State<AddCatchPage> {
   final TextEditingController _weightKilogramsController =
       TextEditingController();
   final TextEditingController _weightGramsController = TextEditingController();
+  bool _syncingLengthFields = false;
 
+  String _catchMethod = 'Spinning';
   String? _baitType;
   String? _baitDetail;
   String? _baitColor;
+  String? _baitColorSecondary;
   String? _groundbait;
 
   bool _sharePublic = false;
@@ -62,6 +75,7 @@ class _AddCatchPageState extends State<AddCatchPage> {
 
   @override
   void dispose() {
+    _scrollController.dispose();
     _photoUrl.dispose();
     _lengthMetersController.dispose();
     _lengthCentimetersController.dispose();
@@ -130,6 +144,7 @@ class _AddCatchPageState extends State<AddCatchPage> {
       fish: _fish,
       method: recommendedMethod,
     );
+    _catchMethod = recommendedMethod;
     if (_baitType == null && recommendedBait != null) {
       _baitType = _findBaitCodeForRecommendation(
         baitName: recommendedBait,
@@ -142,59 +157,16 @@ class _AddCatchPageState extends State<AddCatchPage> {
     final state = AppStateScope.of(context);
     setState(() {
       _fish = fish;
+      _fishPicked = true;
+      _catchMethod = _defaultMethodForFish(fish);
       _baitType = null;
       _baitDetail = null;
       _baitColor = null;
+      _baitColorSecondary = null;
       _groundbait = null;
       _applyRecommendations(state: state);
     });
-  }
-
-  InputDecoration _dropdownDecoration(String label) {
-    final border = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(18),
-      borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
-    );
-    return InputDecoration(
-      labelText: label,
-      filled: true,
-      fillColor: Colors.white.withValues(alpha: 0.03),
-      enabledBorder: border,
-      focusedBorder: border.copyWith(
-        borderSide: const BorderSide(color: AppColors.primary, width: 1.2),
-      ),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-    );
-  }
-
-  List<DropdownMenuItem<String>> _buildGroupedBaitItems() {
-    final items = <DropdownMenuItem<String>>[];
-    String? lastGroup;
-    for (final bait in _baitDefinitions) {
-      if (bait.group != lastGroup) {
-        lastGroup = bait.group;
-        items.add(
-          DropdownMenuItem<String>(
-            enabled: false,
-            value: '__group_${bait.group}',
-            child: Text(
-              bait.group,
-              style: const TextStyle(
-                color: AppColors.textSecondary,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        );
-      }
-      items.add(
-        DropdownMenuItem<String>(
-          value: bait.code,
-          child: Text(bait.name),
-        ),
-      );
-    }
-    return items;
+    _maybeAdvanceToOptional();
   }
 
   int _parsePart(TextEditingController controller, {required int max}) {
@@ -206,10 +178,35 @@ class _AddCatchPageState extends State<AddCatchPage> {
   }
 
   void _onLengthPartsChanged() {
-    final meters = _parsePart(_lengthMetersController, max: 3);
-    final centimeters = _parsePart(_lengthCentimetersController, max: 99);
-    final cm = (meters * 100 + centimeters).clamp(0, 300).toDouble();
-    setState(() => _lengthCmValue = cm);
+    if (_syncingLengthFields) return;
+    final rawMeters = int.tryParse(_lengthMetersController.text.trim()) ?? 0;
+    final rawCentimeters =
+        int.tryParse(_lengthCentimetersController.text.trim()) ?? 0;
+
+    var totalCm = rawMeters * 100 + rawCentimeters;
+    totalCm = totalCm.clamp(0, 300);
+
+    final normalizedMeters = totalCm ~/ 100;
+    final normalizedCentimeters = totalCm % 100;
+
+    _syncingLengthFields = true;
+    _lengthMetersController.value = TextEditingValue(
+      text: normalizedMeters == 0 ? '' : '$normalizedMeters',
+      selection: TextSelection.collapsed(
+        offset: normalizedMeters == 0 ? 0 : '$normalizedMeters'.length,
+      ),
+    );
+    _lengthCentimetersController.value = TextEditingValue(
+      text: normalizedCentimeters == 0 ? '' : '$normalizedCentimeters',
+      selection: TextSelection.collapsed(
+        offset: normalizedCentimeters == 0
+            ? 0
+            : '$normalizedCentimeters'.length,
+      ),
+    );
+    _syncingLengthFields = false;
+
+    setState(() => _lengthCmValue = totalCm.toDouble());
   }
 
   void _onWeightPartsChanged() {
@@ -220,6 +217,7 @@ class _AddCatchPageState extends State<AddCatchPage> {
   }
 
   String _resolvedMethod(AppState state) {
+    if (_catchMethod.trim().isNotEmpty) return _catchMethod;
     final fromBait = _methodForBaitCode(_baitType);
     if (fromBait != null) return fromBait;
     final session = state.activeSession;
@@ -231,21 +229,246 @@ class _AddCatchPageState extends State<AddCatchPage> {
     );
   }
 
-  void _takePhoto() {
-    _photoUrl.text =
-        'https://picsum.photos/seed/camera_${DateTime.now().millisecondsSinceEpoch}/900/1200';
-    _photoSource = 'CAMERA';
-    _capturedAt = DateTime.now();
-    setState(() {});
+  Future<T?> _showPickerSheet<T>({
+    required String title,
+    required List<T> options,
+    required String Function(T) labelBuilder,
+    String? Function(T)? subtitleBuilder,
+    T? selected,
+  }) {
+    return showModalBottomSheet<T>(
+      context: context,
+      backgroundColor: context.chrome.cardBackgroundAlt,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final chrome = sheetContext.chrome;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 18,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: options.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                    itemBuilder: (context, index) {
+                      final option = options[index];
+                      final isSelected = selected != null && option == selected;
+                      final subtitle = subtitleBuilder?.call(option);
+                      return Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(18),
+                          onTap: () => Navigator.of(sheetContext).pop(option),
+                          child: Ink(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 14,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? chrome.primaryAccentStrong.withValues(alpha: 0.16)
+                                  : chrome.cardBackground,
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(
+                                color: isSelected
+                                    ? chrome.primaryAccentStrong
+                                    : Colors.white.withValues(alpha: 0.08),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        labelBuilder(option),
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                      if (subtitle != null && subtitle.isNotEmpty) ...[
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          subtitle,
+                                          style: const TextStyle(
+                                            color: AppColors.textSecondary,
+                                            height: 1.3,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Icon(
+                                  isSelected
+                                      ? Icons.check_circle_rounded
+                                      : Icons.chevron_right_rounded,
+                                  color: isSelected
+                                      ? chrome.primaryAccentStrong
+                                      : Colors.white.withValues(alpha: 0.6),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
-  void _pickGallery() {
-    _photoUrl.text =
-        'https://picsum.photos/seed/gallery_${DateTime.now().millisecondsSinceEpoch}/900/1200';
-    _photoSource = 'GALLERY';
-    _capturedAt = null;
-    _sharePublic = false;
-    setState(() {});
+  Future<String> _persistPickedImage(XFile photo) async {
+    final dir = await getApplicationDocumentsDirectory();
+    final ext = () {
+      final path = photo.path;
+      final dot = path.lastIndexOf('.');
+      if (dot < 0 || dot == path.length - 1) return '.jpg';
+      return path.substring(dot);
+    }();
+    final fileName = 'catch_${DateTime.now().millisecondsSinceEpoch}$ext';
+    final targetPath = '${dir.path}/$fileName';
+    final copied = await File(photo.path).copy(targetPath);
+    return copied.path;
+  }
+
+  Future<void> _takePhoto() async {
+    try {
+      final photo = await _imagePicker.pickImage(
+        source: ImageSource.camera,
+        imageQuality: 88,
+        maxWidth: 1800,
+      );
+      if (photo == null) return;
+      final path = await _persistPickedImage(photo);
+      if (!mounted) return;
+      _photoUrl.text = path;
+      _photoSource = 'CAMERA';
+      _capturedAt = DateTime.now();
+      _sharePublic = false;
+      setState(() {});
+      _maybeAdvanceToOptional();
+    } on PlatformException catch (_) {
+      _showPhotoPickerError();
+    } catch (_) {
+      _showPhotoPickerError();
+    }
+  }
+
+  Future<void> _pickGallery() async {
+    try {
+      final photo = await _imagePicker.pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 88,
+        maxWidth: 1800,
+      );
+      if (photo == null) return;
+      final path = await _persistPickedImage(photo);
+      if (!mounted) return;
+      _photoUrl.text = path;
+      _photoSource = 'GALLERY';
+      _capturedAt = null;
+      _sharePublic = false;
+      setState(() {});
+      _maybeAdvanceToOptional();
+    } on PlatformException catch (_) {
+      _showPhotoPickerError();
+    } catch (_) {
+      _showPhotoPickerError();
+    }
+  }
+
+  void _showPhotoPickerError() {
+    if (!mounted) return;
+    showAppToast(
+      context,
+      message: 'Aparat lub galeria nie są gotowe. Uruchom aplikację od nowa.',
+      icon: AppToastIcon.error,
+    );
+  }
+
+  bool _requiredReady(AppState state) =>
+      _photoUrl.text.trim().isNotEmpty &&
+      _fishPicked &&
+      (state.activeSession != null || _spot != null);
+
+  Future<void> _scrollToKey(GlobalKey key) async {
+    final context = key.currentContext;
+    if (context == null) return;
+    await Scrollable.ensureVisible(
+      context,
+      duration: const Duration(milliseconds: 340),
+      curve: Curves.easeOutCubic,
+      alignment: 0.12,
+    );
+  }
+
+  void _maybeAdvanceToOptional() {
+    if (_didAutoAdvanceToOptional ||
+        !_requiredReady(AppStateScope.of(context))) {
+      return;
+    }
+    _didAutoAdvanceToOptional = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _scrollToKey(_optionalSectionKey);
+    });
+  }
+
+  List<String> _missingRequiredFields(AppState state) {
+    final missing = <String>[];
+    if (_photoUrl.text.trim().isEmpty) missing.add('zdjęcie ryby');
+    if (!_fishPicked) missing.add('gatunek');
+    if (state.activeSession == null && _spot == null) missing.add('miejscówkę');
+    return missing;
+  }
+
+  String _missingRequiredMessage(List<String> missing) {
+    if (missing.isEmpty) return '';
+    if (missing.length == 1) {
+      return 'Uzupełnij ${missing.first}.';
+    }
+    if (missing.length == 2) {
+      return 'Uzupełnij ${missing.first} i ${missing.last}.';
+    }
+    return 'Uzupełnij ${missing[0]}, ${missing[1]} i ${missing[2]}.';
+  }
+
+  Future<void> _showRequiredFieldsToast(AppState state) async {
+    final missing = _missingRequiredFields(state);
+    if (missing.isEmpty) return;
+    showAppToast(
+      context,
+      icon: AppToastIcon.error,
+      message: _missingRequiredMessage(missing),
+    );
+    if (!_scrollController.hasClients) return;
+    await _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   Future<void> _save() async {
@@ -253,34 +476,18 @@ class _AddCatchPageState extends State<AddCatchPage> {
     final state = AppStateScope.of(context);
     final session = state.activeSession;
 
-    final isValid = _formKey.currentState?.validate() ?? false;
-    if (!isValid) return;
-    if (_photoUrl.text.trim().isEmpty) {
-      showAppToast(
-        context,
-        icon: AppToastIcon.error,
-        message: 'Zrób zdjęcie, żeby dodać zdobycz.',
-      );
+    final missing = _missingRequiredFields(state);
+    if (missing.isNotEmpty) {
+      await _showRequiredFieldsToast(state);
       return;
     }
 
-    FishingSpot? resolvedSpot = session?.spot ?? _spot;
+    final isValid = _formKey.currentState?.validate() ?? false;
+    if (!isValid) return;
+    final resolvedSpot = session?.spot ?? _spot;
     if (resolvedSpot == null) {
-      // We may not have every water in the database — allow private catches without selecting a spot.
-      try {
-        resolvedSpot = await _api.ensurePrivateSpot();
-        if (!mounted) return;
-        setState(() => _spot = resolvedSpot);
-      } catch (_) {
-        // Fallback (offline): keep it local with a synthetic private spot.
-        resolvedSpot = const FishingSpot(
-          id: 'private_spot',
-          name: 'Prywatne wpisy',
-          lat: 52.2297,
-          lng: 21.0122,
-          isPrivate: true,
-        );
-      }
+      await _showRequiredFieldsToast(state);
+      return;
     }
 
     setState(() => _saving = true);
@@ -300,6 +507,10 @@ class _AddCatchPageState extends State<AddCatchPage> {
               _spinningLureColorOptions.contains(_baitColor)
           ? _baitColor
           : null;
+      final safeBaitColorSecondary = isSpinningBait &&
+              _spinningLureColorOptions.contains(_baitColorSecondary)
+          ? _baitColorSecondary
+          : null;
       final safeGroundbait = !isSpinningBait &&
               _groundbaitOptions.contains(_groundbait)
           ? _groundbait
@@ -307,6 +518,7 @@ class _AddCatchPageState extends State<AddCatchPage> {
       final baitDetailsCombined = _composeBaitDetails(
         detail: safeBaitDetail,
         color: safeBaitColor,
+        colorSecondary: safeBaitColorSecondary,
         groundbait: safeGroundbait,
       );
       created = await state.addCatch(
@@ -377,24 +589,41 @@ class _AddCatchPageState extends State<AddCatchPage> {
   @override
   Widget build(BuildContext context) {
     final state = AppStateScope.of(context);
+    final chrome = context.chrome;
     final session = state.activeSession;
 
     final previewUrl = _photoUrl.text.trim();
-    final dex = state.fishDexStats[_fish];
     final baitTypeOptions = _baitDefinitions.map((b) => b.code).toSet();
     final selectedBaitType = baitTypeOptions.contains(_baitType)
         ? _baitType
         : null;
     final selectedBait = _baitByCode(selectedBaitType);
-    final isSpinningBait = selectedBait?.method == 'Spinning';
+    final methodBaits = _baitDefinitions
+        .where((b) => b.method == _catchMethod)
+        .toList(growable: false);
+    final validMethodCodes = methodBaits.map((b) => b.code).toSet();
+    final selectedMethodBaitType = validMethodCodes.contains(_baitType)
+        ? _baitType
+        : null;
+    final isSpinningBait = _catchMethod == 'Spinning';
     final baitDetailOptions = _uniqueOptions(selectedBait?.variants ?? const []);
     final selectedBaitDetail = baitDetailOptions.contains(_baitDetail)
         ? _baitDetail
         : null;
+    final baitPickerOptions = _baitPickerOptionsForMethod(_catchMethod);
+    final selectedBaitLabel = _selectedBaitLabel(
+      method: _catchMethod,
+      baitType: selectedMethodBaitType,
+      baitDetail: selectedBaitDetail,
+    );
     final spinningColorOptions = _uniqueOptions(_spinningLureColorOptions);
     final selectedBaitColor = isSpinningBait &&
             spinningColorOptions.contains(_baitColor)
         ? _baitColor
+        : null;
+    final selectedBaitColorSecondary = isSpinningBait &&
+            spinningColorOptions.contains(_baitColorSecondary)
+        ? _baitColorSecondary
         : null;
     final groundbaitOptions = _uniqueOptions(_groundbaitOptions);
     final selectedGroundbait = !isSpinningBait &&
@@ -407,471 +636,532 @@ class _AddCatchPageState extends State<AddCatchPage> {
         _photoSource == 'CAMERA' &&
         resolvedSpot != null &&
         !(resolvedSpot.isPrivate);
-    final today = _dayKey(DateTime.now());
-    final hasCaughtSpeciesToday = state.catches.any(
-      (c) => _dayKey(c.createdAt) == today && c.fish == _fish,
-    );
-    final usedBonusSpecies = state.catches
-        .where((c) => _dayKey(c.createdAt) == today && c.countedForStats)
-        .map((c) => c.fish)
-        .toSet()
-        .length;
-    final bonusEligible =
-        !hasCaughtSpeciesToday && usedBonusSpecies < AppConfig.maxSpeciesCountedPerDay;
+    final requiredComplete =
+        previewUrl.isNotEmpty && _fishPicked && resolvedSpot != null;
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0F1A2D),
+      backgroundColor: chrome.pageBackground,
       appBar: AppBar(
         title: const Text('Dodaj zdobycz'),
-        actions: [
-          TextButton(
-            onPressed: _saving ? null : _save,
-            child: const Text('Zapisz'),
-          ),
-        ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          AppGradientCard(
-            backgroundColor: const Color(0xFF131F34),
-            borderColor: AppColors.primary.withValues(alpha: 0.22),
-            padding: const EdgeInsets.all(16),
-            child: Form(
-              key: _formKey,
+      bottomNavigationBar: SafeArea(
+        minimum: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+        child: Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: chrome.cardBackground.withValues(alpha: 0.96),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.18),
+                blurRadius: 22,
+                offset: const Offset(0, 10),
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                height: 56,
+                width: double.infinity,
+                child: AppGradientButton(
+                  onPressed: _saving ? null : _save,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        _saving
+                            ? Icons.hourglass_top_rounded
+                            : Icons.check_rounded,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 10),
+                      Text(_saving ? 'Zapisywanie...' : 'Zapisz zdobycz'),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                requiredComplete
+                    ? 'Możesz zapisać teraz albo uzupełnić dodatki.'
+                    : 'Najpierw dodaj zdjęcie, gatunek i miejscówkę.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      body: Form(
+        key: _formKey,
+        child: ListView(
+          controller: _scrollController,
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 140),
+          children: [
+            AppGradientCard(
+              gradient: LinearGradient(
+                colors: [
+                  chrome.favoriteSpotOuterStart.withValues(alpha: 0.72),
+                  chrome.cardBackground,
+                  chrome.cardBackgroundAlt,
+                ],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderColor: Colors.white.withValues(alpha: 0.1),
+              padding: const EdgeInsets.all(18),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
-                children:
-                    [
-                          Text(
-                            'Zdjęcie',
-                            style: Theme.of(context).textTheme.titleSmall,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 54,
+                        height: 54,
+                        decoration: BoxDecoration(
+                          gradient: chrome.primaryGradient,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.2),
                           ),
-                          const SizedBox(height: 8),
-                          AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 220),
-                            child: previewUrl.isEmpty
-                                ? Container(
-                                    key: const ValueKey('empty'),
-                                    padding: const EdgeInsets.all(14),
-                                    decoration: BoxDecoration(
-                                      color: AppColors.surface2,
-                                      borderRadius: BorderRadius.circular(16),
-                                      border: Border.all(
-                                        color: Colors.white.withValues(
-                                          alpha: 0.08,
-                                        ),
-                                      ),
-                                    ),
-                                    child: const Row(
-                                      children: [
-                                        Icon(
-                                          Icons.photo_camera,
-                                          color: AppColors.primary,
-                                        ),
-                                        SizedBox(width: 10),
-                                        Expanded(
-                                          child: Text(
-                                            'Aby dodać do społeczności, zrób zdjęcie teraz w aplikacji.',
-                                            style: TextStyle(
-                                              color: AppColors.textSecondary,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  )
-                                : ClipRRect(
-                                    key: const ValueKey('preview'),
-                                    borderRadius: BorderRadius.circular(14),
-                                    child: AspectRatio(
-                                      aspectRatio: 4 / 5,
-                                      child: Image(
-                                        image: appImageProvider(previewUrl),
-                                        fit: BoxFit.cover,
-                                        errorBuilder: (_, __, ___) => Container(
-                                          color: AppColors.surface2,
-                                          alignment: Alignment.center,
-                                          child: const Text(
-                                            'Nie udało się załadować zdjęcia',
-                                            style: TextStyle(
-                                              color: AppColors.textSecondary,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                          ),
-                          const SizedBox(height: 10),
-                          LayoutBuilder(
-                            builder: (context, constraints) {
-                              final narrow = constraints.maxWidth < 340;
-                              final buttons = [
-                                AppGradientButton(
-                                  onPressed: _saving ? null : _takePhoto,
-                                  child: const Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(Icons.photo_camera, size: 18),
-                                      SizedBox(width: 10),
-                                      Text('Zrób zdjęcie'),
-                                    ],
-                                  ),
-                                ),
-                                AppGradientButton(
-                                  onPressed: _saving ? null : _pickGallery,
-                                  child: const Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(Icons.photo_library_outlined, size: 18),
-                                      SizedBox(width: 10),
-                                      Text('Galeria (profil)'),
-                                    ],
-                                  ),
-                                ),
-                              ];
-                              if (narrow) {
-                                return Column(
-                                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                                  children: [
-                                    buttons[0],
-                                    const SizedBox(height: 10),
-                                    buttons[1],
-                                  ],
-                                );
-                              }
-                              return Row(
-                                children: [
-                                  Expanded(child: buttons[0]),
-                                  const SizedBox(width: 10),
-                                  Expanded(child: buttons[1]),
-                                ],
-                              );
-                            },
-                          ),
-
-                          const SizedBox(height: 16),
-                          if (_saving) ...[
-                            const LinearProgressIndicator(minHeight: 2),
-                            const SizedBox(height: 14),
-                          ],
-                          if (session == null) ...[
-                            Text(
-                              'Miejscówka',
-                              style: Theme.of(context).textTheme.titleSmall,
+                          boxShadow: [
+                            BoxShadow(
+                              color: chrome.favoriteSpotShadow.withValues(alpha: 0.28),
+                              blurRadius: 14,
+                              offset: const Offset(0, 8),
                             ),
-                            const SizedBox(height: 8),
-                            if (_spotsLoading)
-                              const LinearProgressIndicator(minHeight: 2)
-                            else if (_spots.isEmpty)
-                              const Text(
-                                'Brak miejscówek. Dodaj miejscówkę na Mapie (+).',
-                                style: TextStyle(
-                                  color: AppColors.textSecondary,
-                                ),
-                              )
-                            else
-                              DropdownButtonFormField<FishingSpot>(
-                                key: ValueKey(_spot?.id ?? 'spot'),
-                                initialValue: _spot,
-                                isExpanded: true,
-                                borderRadius: BorderRadius.circular(18),
-                                dropdownColor: AppColors.surface2,
-                                iconEnabledColor: Colors.white70,
-                                items: _spots
-                                    .map(
-                                      (s) => DropdownMenuItem(
-                                        value: s,
-                                        child: Text(s.name),
-                                      ),
-                                    )
-                                    .toList(growable: false),
-                                onChanged: (v) => setState(() => _spot = v),
-                                decoration: _dropdownDecoration(
-                                  'Wybierz miejscówkę',
-                                ),
-                              ),
-                            const SizedBox(height: 16),
                           ],
-
-                          Row(
-                            children: [
-                              Text(
-                                'Gatunek',
-                                style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                        child: const Icon(
+                          Icons.add_photo_alternate_outlined,
+                          color: Colors.white,
+                          size: 26,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Dodaj rybę',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w900,
+                                fontSize: 24,
+                                height: 1.05,
                               ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          DropdownButtonFormField<String>(
-                            key: ValueKey('fish_$_fish'),
-                            initialValue: _fish,
-                            isExpanded: true,
-                            borderRadius: BorderRadius.circular(18),
-                            dropdownColor: AppColors.surface2,
-                            iconEnabledColor: Colors.white70,
-                            items: _fishOptions
-                                .map(
-                                  (f) => DropdownMenuItem(
-                                    value: f,
-                                    child: Text(f),
-                                  ),
-                                )
-                                .toList(growable: false),
-                            decoration: _dropdownDecoration('Wybierz rybę'),
-                            onChanged: (v) => v == null ? null : _setFish(v),
-                          ),
-                          const SizedBox(height: 12),
-
-                          Text(
-                            'Przynęta i zanęta',
-                            style: Theme.of(context).textTheme.titleSmall,
-                          ),
-                          const SizedBox(height: 8),
-                          Container(
-                            padding: const EdgeInsets.all(12),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    child: previewUrl.isEmpty
+                        ? Container(
+                            key: const ValueKey('empty'),
+                            padding: const EdgeInsets.all(16),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF1A2740),
-                              borderRadius: BorderRadius.circular(16),
+                              color: chrome.cardBackgroundAlt.withValues(
+                                alpha: 0.96,
+                              ),
+                              borderRadius: BorderRadius.circular(18),
                               border: Border.all(
-                                color: AppColors.primary.withValues(alpha: 0.24),
+                                color: Colors.white.withValues(alpha: 0.1),
                               ),
                             ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                            child: Row(
                               children: [
-                                const Text(
-                                  'Na co złapana',
-                                  style: TextStyle(fontWeight: FontWeight.w800),
+                                Container(
+                                  width: 46,
+                                  height: 46,
+                                  decoration: BoxDecoration(
+                                    gradient: chrome.primaryGradient,
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: const Icon(
+                                    Icons.add_a_photo_outlined,
+                                    color: Colors.white,
+                                  ),
                                 ),
-                                const SizedBox(height: 8),
-                                DropdownButtonFormField<String>(
-                                  key: ValueKey(
-                                    'bait_type_${_baitType ?? 'null'}',
+                                const SizedBox(width: 12),
+                                const Expanded(
+                                  child: Text(
+                                    'Zrób zdjęcie teraz, żeby móc je udostępnić.',
+                                    style: TextStyle(
+                                      color: Colors.white70,
+                                      height: 1.35,
+                                      fontWeight: FontWeight.w700,
+                                    ),
                                   ),
-                                  initialValue: selectedBaitType,
-                                  isExpanded: true,
-                                  borderRadius: BorderRadius.circular(18),
-                                  dropdownColor: AppColors.surface2,
-                                  iconEnabledColor: Colors.white70,
-                                  items: _buildGroupedBaitItems(),
-                                  decoration: _dropdownDecoration(
-                                    _baitPrimaryLabel(),
-                                  ),
-                                  onChanged: (v) => setState(() {
-                                    _baitType = v;
-                                    _baitDetail = null;
-                                    if (_methodForBaitCode(v) == 'Spinning') {
-                                      _groundbait = null;
-                                    } else {
-                                      _baitColor = null;
-                                    }
-                                  }),
                                 ),
-                                const SizedBox(height: 8),
-                                DropdownButtonFormField<String>(
-                                  key: ValueKey(
-                                    'bait_detail_${_baitType ?? 'null'}_${_baitDetail ?? 'null'}',
-                                  ),
-                                  initialValue: selectedBaitDetail,
-                                  isExpanded: true,
-                                  borderRadius: BorderRadius.circular(18),
-                                  dropdownColor: AppColors.surface2,
-                                  iconEnabledColor: Colors.white70,
-                                  items: baitDetailOptions
-                                      .map(
-                                        (item) => DropdownMenuItem(
-                                          value: item,
-                                          child: Text(item),
-                                        ),
-                                      )
-                                      .toList(growable: false),
-                                  decoration: _dropdownDecoration(
-                                    _baitSecondaryLabel(),
-                                  ),
-                                  onChanged: (v) =>
-                                      setState(() => _baitDetail = v),
-                                ),
-                                const SizedBox(height: 8),
-                                if (isSpinningBait)
-                                  DropdownButtonFormField<String>(
-                                    key: ValueKey(
-                                      'bait_color_${_baitType ?? 'null'}_${_baitColor ?? 'null'}',
-                                    ),
-                                    initialValue: selectedBaitColor,
-                                    isExpanded: true,
-                                    borderRadius: BorderRadius.circular(18),
-                                    dropdownColor: AppColors.surface2,
-                                    iconEnabledColor: Colors.white70,
-                                    items: spinningColorOptions
-                                        .map(
-                                          (item) => DropdownMenuItem(
-                                            value: item,
-                                            child: Text(item),
-                                          ),
-                                        )
-                                        .toList(growable: false),
-                                    decoration: _dropdownDecoration(
-                                      'Kolor przynęty (opcjonalnie)',
-                                    ),
-                                    onChanged: (v) =>
-                                        setState(() => _baitColor = v),
-                                  )
-                                else
-                                  DropdownButtonFormField<String>(
-                                    key: ValueKey(
-                                      'groundbait_${_groundbait ?? 'null'}',
-                                    ),
-                                    initialValue: selectedGroundbait,
-                                    isExpanded: true,
-                                    borderRadius: BorderRadius.circular(18),
-                                    dropdownColor: AppColors.surface2,
-                                    iconEnabledColor: Colors.white70,
-                                    items: groundbaitOptions
-                                        .map(
-                                          (item) => DropdownMenuItem(
-                                            value: item,
-                                            child: Text(item),
-                                          ),
-                                        )
-                                        .toList(growable: false),
-                                    decoration: _dropdownDecoration(
-                                      'Zanęta (opcjonalnie)',
-                                    ),
-                                    onChanged: (v) =>
-                                        setState(() => _groundbait = v),
-                                  ),
                               ],
                             ),
-                          ),
-
-                          const SizedBox(height: 16),
-                          Text(
-                            'Wymiary (opcjonalnie)',
-                            style: Theme.of(context).textTheme.titleSmall,
-                          ),
-                          const SizedBox(height: 8),
-                          _SplitMetricCard(
-                            title: 'Długość',
-                            subtitle: dex?.bestLengthCm == null
-                                ? null
-                                : 'Rekord: ${dex!.bestLengthCm} cm',
-                            firstController: _lengthMetersController,
-                            secondController: _lengthCentimetersController,
-                            firstLabel: 'Metry',
-                            secondLabel: 'Centymetry',
-                            firstSuffix: 'm',
-                            secondSuffix: 'cm',
-                            firstHint: '0',
-                            secondHint: '45',
-                            onChanged: _onLengthPartsChanged,
-                            trailingHint: _lengthCmValue <= 0
-                                ? '—'
-                                : '${_lengthCmValue.round()} cm',
-                          ),
-                          const SizedBox(height: 10),
-                          _SplitMetricCard(
-                            title: 'Waga',
-                            subtitle: dex?.bestWeightKg == null
-                                ? null
-                                : 'Rekord: ${dex!.bestWeightKg!.toStringAsFixed(2)} kg',
-                            firstController: _weightKilogramsController,
-                            secondController: _weightGramsController,
-                            firstLabel: 'Kilogramy',
-                            secondLabel: 'Gramy',
-                            firstSuffix: 'kg',
-                            secondSuffix: 'g',
-                            firstHint: '0',
-                            secondHint: '850',
-                            onChanged: _onWeightPartsChanged,
-                            trailingHint: _weightKgValue <= 0
-                                ? '—'
-                                : '${_weightKgValue.toStringAsFixed(2)} kg',
-                          ),
-
-                          const SizedBox(height: 12),
-                          SwitchListTile.adaptive(
-                            contentPadding: EdgeInsets.zero,
-                            value: _sharePublic,
-                            onChanged: !canTogglePublic
-                                ? null
-                                : (v) => setState(() => _sharePublic = v),
-                            title: const Text('Udostępnij'),
-                            subtitle: const Text(
-                              'Włączone: trafia do społeczności. Wyłączone: tylko profil (znajomi).',
-                              style: TextStyle(color: AppColors.textSecondary),
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          _MiniTaskRow(
-                            title: 'Udostępnij zdjęcie w społeczności',
-                            xp: AppConfig.xpShareCatch,
-                            done: state.todayPublicPosts > 0,
-                            details:
-                                'Działa tylko dla zdjęcia zrobionego w aplikacji i z wybraną miejscówką. '
-                                'Po zapisie wpis trafi do feedu i społeczności tej miejscówki.',
-                          ),
-                          if (!canTogglePublic && _photoSource == 'GALLERY')
-                            const Padding(
-                              padding: EdgeInsets.only(top: 6),
-                              child: Text(
-                                'Zdjęcia z galerii nie trafiają do społeczności.',
-                                style: TextStyle(
-                                  color: AppColors.textSecondary,
+                          )
+                        : ClipRRect(
+                            key: const ValueKey('preview'),
+                            borderRadius: BorderRadius.circular(18),
+                            child: AspectRatio(
+                              aspectRatio: 4 / 5,
+                              child: Image(
+                                image: appImageProvider(previewUrl),
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => Container(
+                                  color: chrome.cardBackgroundAlt,
+                                  alignment: Alignment.center,
+                                  child: const Text(
+                                    'Nie udało się załadować zdjęcia',
+                                    style: TextStyle(
+                                      color: AppColors.textSecondary,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
-                          if (!canTogglePublic &&
-                              _photoSource == 'CAMERA' &&
-                              session == null &&
-                              _spot == null)
-                            const Padding(
-                              padding: EdgeInsets.only(top: 6),
-                              child: Text(
-                                'Aby udostępnić, wybierz miejscówkę.',
-                                style: TextStyle(
-                                  color: AppColors.textSecondary,
-                                ),
-                              ),
-                            ),
-
-                          const SizedBox(height: 10),
-                          _MiniTaskRow(
-                            title: 'Na co wzięło (1. okaz dnia)',
-                            xp: AppConfig.xpCatchBonusWithBait,
-                            done: !bonusEligible,
-                            details:
-                                'Uzupełnij pola "Na co złapana" dla pierwszego okazu gatunku danego dnia. '
-                                'Po zapisie zadanie odhaczy się automatycznie.',
                           ),
-                          const SizedBox(height: 16),
-                          SizedBox(
-                            width: double.infinity,
-                            child: AppGradientButton(
-                              onPressed: _saving ? null : _save,
-                              child: const Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.check, size: 18),
-                                  SizedBox(width: 10),
-                                  Text('Zapisz zdobycz'),
-                                ],
-                              ),
-                            ),
+                  ),
+                  const SizedBox(height: 12),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final narrow = constraints.maxWidth < 360;
+                      final buttons = [
+                        AppGradientButton(
+                          onPressed: _saving ? null : _takePhoto,
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.photo_camera, size: 18),
+                              SizedBox(width: 10),
+                              Text('Zrób zdjęcie'),
+                            ],
                           ),
-                        ]
-                        .animate(interval: 55.ms)
-                        .fadeIn(duration: 200.ms, curve: Curves.easeOutCubic)
-                        .slideY(
-                          begin: 0.03,
-                          end: 0,
-                          curve: Curves.easeOutCubic,
                         ),
+                        AppGradientButton(
+                          onPressed: _saving ? null : _pickGallery,
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.photo_library_outlined, size: 18),
+                              SizedBox(width: 10),
+                              Text('Galeria'),
+                            ],
+                          ),
+                        ),
+                      ];
+                      if (narrow) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            buttons[0],
+                            const SizedBox(height: 10),
+                            buttons[1],
+                          ],
+                        );
+                      }
+                      return Row(
+                        children: [
+                          Expanded(child: buttons[0]),
+                          const SizedBox(width: 10),
+                          Expanded(child: buttons[1]),
+                        ],
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  _SelectionField(
+                    label: 'Gatunek',
+                    value: _fishPicked ? _fish : 'Wybierz rybę',
+                    onTap: () async {
+                      final picked = await _showPickerSheet<String>(
+                        title: 'Wybierz rybę',
+                        options: _fishOptions,
+                        selected: _fish,
+                        labelBuilder: (fish) => fish,
+                      );
+                      if (!mounted || picked == null) return;
+                      _setFish(picked);
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  if (session != null)
+                    _InfoStrip(
+                      icon: Icons.location_on_outlined,
+                      title: session.spot.name,
+                      subtitle: 'Aktywna sesja.',
+                    )
+                  else if (_spotsLoading)
+                    const LinearProgressIndicator(minHeight: 2)
+                  else if (_spots.isEmpty)
+                    const _InfoStrip(
+                      icon: Icons.map_outlined,
+                      title: 'Brak zapisanych miejscówek',
+                      subtitle: 'Dodaj łowisko na mapie.',
+                    )
+                  else
+                    _SelectionField(
+                      label: 'Miejscówka',
+                      value: _spot?.name ?? 'Wybierz miejscówkę',
+                      onTap: () async {
+                        final picked = await _showPickerSheet<FishingSpot>(
+                          title: 'Wybierz miejscówkę',
+                          options: _spots,
+                          selected: _spot,
+                          labelBuilder: (spot) => spot.name,
+                        );
+                        if (!mounted || picked == null) return;
+                        setState(() => _spot = picked);
+                        _maybeAdvanceToOptional();
+                      },
+                    ),
+                ],
               ),
             ),
-          ),
-        ],
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 320),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              transitionBuilder: (child, animation) => FadeTransition(
+                opacity: animation,
+                child: SizeTransition(
+                  sizeFactor: animation,
+                  axisAlignment: -1,
+                  child: child,
+                ),
+              ),
+              child: !requiredComplete
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      key: _optionalSectionKey,
+                      padding: const EdgeInsets.only(top: 14),
+                      child: _FormSectionCard(
+                          icon: Icons.tune_rounded,
+                          eyebrow: 'Dodatkowe',
+                          title: 'Opcjonalnie',
+                          subtitle: 'Wymiary, przynęta i sposób zapisu.',
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _SplitMetricCard(
+                                title: 'Długość',
+                                subtitle: null,
+                                firstController: _lengthMetersController,
+                                secondController: _lengthCentimetersController,
+                                firstLabel: 'Metry',
+                                secondLabel: 'Centymetry',
+                                firstSuffix: 'm',
+                                secondSuffix: 'cm',
+                                firstHint: '0',
+                                secondHint: '45',
+                                onChanged: _onLengthPartsChanged,
+                                trailingHint: _lengthCmValue <= 0
+                                    ? 'Brak długości'
+                                    : '${_lengthCmValue.round()} cm',
+                              ),
+                              const SizedBox(height: 10),
+                              _SplitMetricCard(
+                                title: 'Waga',
+                                subtitle: null,
+                                firstController: _weightKilogramsController,
+                                secondController: _weightGramsController,
+                                firstLabel: 'Kilogramy',
+                                secondLabel: 'Gramy',
+                                firstSuffix: 'kg',
+                                secondSuffix: 'g',
+                                firstHint: '0',
+                                secondHint: '850',
+                                onChanged: _onWeightPartsChanged,
+                                trailingHint: _weightKgValue <= 0
+                                    ? 'Brak wagi'
+                                    : '${_weightKgValue.toStringAsFixed(2)} kg',
+                              ),
+                              const SizedBox(height: 12),
+                              _SelectionField(
+                                label: 'Metoda połowu',
+                                value: _catchMethod,
+                                onTap: () async {
+                                  final picked = await _showPickerSheet<String>(
+                                    title: 'Metoda połowu',
+                                    options: const ['Spinning', 'Spławik', 'Grunt'],
+                                    selected: _catchMethod,
+                                    labelBuilder: (method) => method,
+                                  );
+                                  if (!mounted || picked == null) return;
+                                  setState(() {
+                                    _catchMethod = picked;
+                                    _baitType = null;
+                                    _baitDetail = null;
+                                    _baitColor = null;
+                                    _baitColorSecondary = null;
+                                    _groundbait = null;
+                                  });
+                                },
+                              ),
+                              const SizedBox(height: 10),
+                              _SelectionField(
+                                label: 'Przynęta',
+                                value: selectedBaitLabel ?? 'Wybierz przynętę',
+                                leadingIcon: Icons.category_outlined,
+                                helper: isSpinningBait
+                                    ? 'Wybierz przynętę, potem ustaw jej dwa kolory.'
+                                    : 'W jednym wyborze dostajesz od razu konkretną wersję przynęty.',
+                                onTap: baitPickerOptions.isEmpty
+                                    ? null
+                                    : () async {
+                                        final currentOption =
+                                            _selectedBaitPickerOption(
+                                          options: baitPickerOptions,
+                                          baitType: selectedMethodBaitType,
+                                          baitDetail: selectedBaitDetail,
+                                        );
+                                        final picked = await _showPickerSheet<
+                                            _BaitPickerOption>(
+                                          title: 'Przynęta',
+                                          options: baitPickerOptions,
+                                          selected: currentOption,
+                                          labelBuilder: (option) => option.label,
+                                          subtitleBuilder: (option) =>
+                                              option.subtitle,
+                                        );
+                                        if (!mounted || picked == null) return;
+                                        setState(() {
+                                          _baitType = picked.code;
+                                          _baitDetail = picked.detail;
+                                          _baitColor = null;
+                                          _baitColorSecondary = null;
+                                          _groundbait = null;
+                                        });
+                                      },
+                              ),
+                              if (isSpinningBait)
+                                Column(
+                                  children: [
+                                    const SizedBox(height: 10),
+                                    _SelectionField(
+                                      label: 'Kolor główny',
+                                      value: selectedBaitColor ??
+                                          'Wybierz pierwszy kolor',
+                                      leadingIcon: Icons.palette_outlined,
+                                      helper: 'Najlepiej podaj kolor bazowy przynęty.',
+                                      onTap: () async {
+                                        final picked = await _showPickerSheet<String>(
+                                          title: 'Kolor główny',
+                                          options: spinningColorOptions,
+                                          selected: selectedBaitColor,
+                                          labelBuilder: (item) => item,
+                                        );
+                                        if (!mounted || picked == null) return;
+                                        setState(() => _baitColor = picked);
+                                      },
+                                    ),
+                                    const SizedBox(height: 10),
+                                    _SelectionField(
+                                      label: 'Kolor dodatkowy',
+                                      value: selectedBaitColorSecondary ??
+                                          'Opcjonalnie wybierz drugi kolor',
+                                      leadingIcon: Icons.auto_awesome_outlined,
+                                      helper: 'Drugi kolor pomoże lepiej opisać przynętę.',
+                                      onTap: () async {
+                                        final picked = await _showPickerSheet<String>(
+                                          title: 'Kolor dodatkowy',
+                                          options: spinningColorOptions,
+                                          selected: selectedBaitColorSecondary,
+                                          labelBuilder: (item) => item,
+                                        );
+                                        if (!mounted || picked == null) return;
+                                        setState(
+                                          () => _baitColorSecondary = picked,
+                                        );
+                                      },
+                                    ),
+                                  ],
+                                )
+                              else
+                                Column(
+                                  children: [
+                                    const SizedBox(height: 10),
+                                    _SelectionField(
+                                      label: 'Zapach / zanęta',
+                                      value: selectedGroundbait ??
+                                          'Wybierz zapach lub zanętę',
+                                      leadingIcon: Icons.spa_outlined,
+                                      helper: 'Opcjonalnie dodaj aromat albo typ zanęty.',
+                                      onTap: () async {
+                                        final picked = await _showPickerSheet<String>(
+                                          title: 'Zapach / zanęta',
+                                          options: groundbaitOptions,
+                                          selected: selectedGroundbait,
+                                          labelBuilder: (item) => item,
+                                        );
+                                        if (!mounted || picked == null) return;
+                                        setState(() => _groundbait = picked);
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              const SizedBox(height: 16),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: _VisibilityChoiceChip(
+                                      selected: !_sharePublic,
+                                      enabled: true,
+                                      label: 'Prywatnie',
+                                      icon: Icons.lock_outline_rounded,
+                                      onTap: () => setState(() => _sharePublic = false),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: _VisibilityChoiceChip(
+                                      selected: _sharePublic,
+                                      enabled: canTogglePublic,
+                                      label: 'Publicznie',
+                                      icon: Icons.public_rounded,
+                                      onTap: !canTogglePublic
+                                          ? null
+                                          : () => setState(() => _sharePublic = true),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (!canTogglePublic && _photoSource == 'GALLERY')
+                                const Padding(
+                                  padding: EdgeInsets.only(top: 8),
+                                  child: Text(
+                                    'Publicznie działa tylko dla zdjęcia zrobionego w aplikacji.',
+                                    style: TextStyle(color: AppColors.textSecondary),
+                                  ),
+                                ),
+                              if (!canTogglePublic &&
+                                  _photoSource == 'CAMERA' &&
+                                  (session == null && _spot == null))
+                                const Padding(
+                                  padding: EdgeInsets.only(top: 8),
+                                  child: Text(
+                                    'Żeby dodać publicznie, wybierz miejscówkę.',
+                                    style: TextStyle(color: AppColors.textSecondary),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+            ),
+          ]
+              .animate(interval: 55.ms)
+              .fadeIn(duration: 200.ms, curve: Curves.easeOutCubic)
+              .slideY(begin: 0.03, end: 0, curve: Curves.easeOutCubic),
+        ),
       ),
     );
   }
@@ -901,6 +1191,20 @@ class _BaitDefinition {
     required this.group,
     required this.method,
     required this.variants,
+  });
+}
+
+class _BaitPickerOption {
+  final String code;
+  final String label;
+  final String? detail;
+  final String? subtitle;
+
+  const _BaitPickerOption({
+    required this.code,
+    required this.label,
+    this.detail,
+    this.subtitle,
   });
 }
 
@@ -1391,6 +1695,11 @@ Future<void> showCatchOutcomePreviewOverlay(
     'PRIVATE' => 'Zapisano prywatnie.',
     _ => 'Połów zapisany.',
   };
+  final savedTitle = switch (catchEntry?.publishStatus) {
+    'PUBLISHED' => 'Dodano publicznie',
+    'PRIVATE' => 'Zapisano zdobycz',
+    _ => 'Dodano rybę',
+  };
 
   switch (type) {
     case CatchPreviewType.newSpecies:
@@ -1415,7 +1724,7 @@ Future<void> showCatchOutcomePreviewOverlay(
               xpBefore: before,
               xpAfter: after,
               gains: gained > 0
-                  ? [_XpGain('Nowy gatunek w FishDex', gained)]
+                  ? [_XpGain('nowy gatunek w FishDex', gained)]
                   : const [],
             ),
           ],
@@ -1426,7 +1735,7 @@ Future<void> showCatchOutcomePreviewOverlay(
       await showCenterOverlay(
         context,
         title: 'NOWY REKORD!',
-        message: 'Szczupak',
+        message: fishName,
         asset: 'Puchar.png',
         badgeSize: 0,
         badgeWidget: const SizedBox.shrink(),
@@ -1452,7 +1761,7 @@ Future<void> showCatchOutcomePreviewOverlay(
     case CatchPreviewType.saved:
       await showCenterOverlay(
         context,
-        title: 'Dodano rybę do kolekcji',
+        title: savedTitle,
         message: publishInfo,
         asset: 'Udane.png',
         badgeSize: 96,
@@ -1463,7 +1772,7 @@ Future<void> showCatchOutcomePreviewOverlay(
         content: _XpGainBreakdown(
           xpBefore: before,
           xpAfter: after,
-          gains: gained > 0 ? [_XpGain('Za ten połów', gained)] : const [],
+          gains: gained > 0 ? [_XpGain('ten połów', gained)] : const [],
         ),
       );
       return;
@@ -1505,6 +1814,330 @@ List<String> _uniqueOptions(List<String> options) {
   return ordered.toList(growable: false);
 }
 
+class _FormSectionCard extends StatelessWidget {
+  final IconData icon;
+  final String eyebrow;
+  final String title;
+  final String subtitle;
+  final Widget child;
+
+  const _FormSectionCard({
+    required this.icon,
+    required this.eyebrow,
+    required this.title,
+    required this.subtitle,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    return AppGradientCard(
+      padding: const EdgeInsets.all(18),
+      backgroundColor: chrome.cardBackground,
+      borderColor: chrome.cardBorder,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: chrome.cardBackgroundAlt,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                ),
+                child: Icon(icon, color: chrome.primaryAccentStrong, size: 20),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      eyebrow,
+                      style: TextStyle(
+                        color: chrome.primaryAccentStrong,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 11,
+                        letterSpacing: 0.4,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w900,
+                        fontSize: 19,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      subtitle,
+                      style: const TextStyle(
+                        color: AppColors.textSecondary,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
+class _InfoStrip extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+
+  const _InfoStrip({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: chrome.cardBackgroundAlt,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: chrome.primaryAccent.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(icon, color: chrome.primaryAccentStrong, size: 18),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SelectionField extends StatelessWidget {
+  final String label;
+  final String value;
+  final String? helper;
+  final IconData? leadingIcon;
+  final VoidCallback? onTap;
+
+  const _SelectionField({
+    required this.label,
+    required this.value,
+    this.helper,
+    this.leadingIcon,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    final enabled = onTap != null;
+    final fieldColor = Color.lerp(
+          chrome.cardBackgroundAlt,
+          chrome.primaryAccentStrong,
+          0.06,
+        ) ??
+        chrome.cardBackgroundAlt;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Ink(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+          decoration: BoxDecoration(
+            color: fieldColor,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: enabled
+                  ? Colors.white.withValues(alpha: 0.12)
+                  : Colors.white.withValues(alpha: 0.04),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.08),
+                blurRadius: 10,
+                offset: const Offset(0, 5),
+              ),
+            ],
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (leadingIcon != null) ...[
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: chrome.primaryAccentStrong.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.08),
+                    ),
+                  ),
+                  child: Icon(
+                    leadingIcon,
+                    color: chrome.primaryAccentStrong,
+                    size: 18,
+                  ),
+                ),
+                const SizedBox(width: 12),
+              ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      label,
+                      style: const TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      value,
+                      style: TextStyle(
+                        color: enabled
+                            ? Colors.white
+                            : Colors.white.withValues(alpha: 0.38),
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15,
+                      ),
+                    ),
+                    if (helper != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        helper!,
+                        style: const TextStyle(
+                          color: AppColors.textSecondary,
+                          fontSize: 12,
+                          height: 1.35,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              Icon(
+                enabled ? Icons.unfold_more_rounded : Icons.remove_rounded,
+                color: enabled
+                    ? chrome.primaryAccentStrong
+                    : Colors.white.withValues(alpha: 0.24),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _VisibilityChoiceChip extends StatelessWidget {
+  final bool selected;
+  final bool enabled;
+  final String label;
+  final IconData icon;
+  final VoidCallback? onTap;
+
+  const _VisibilityChoiceChip({
+    required this.selected,
+    required this.enabled,
+    required this.label,
+    required this.icon,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    final background = selected
+        ? chrome.primaryAccentStrong.withValues(alpha: enabled ? 0.18 : 0.10)
+        : chrome.cardBackgroundAlt;
+    final border = selected
+        ? chrome.primaryAccentStrong
+        : Colors.white.withValues(alpha: 0.08);
+    final fg = enabled
+        ? (selected ? Colors.white : AppColors.textSecondary)
+        : Colors.white.withValues(alpha: 0.42);
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Ink(
+          height: 48,
+          decoration: BoxDecoration(
+            color: background,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: border),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 18, color: fg),
+              const SizedBox(width: 8),
+              Text(
+                label,
+                style: TextStyle(
+                  color: fg,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _SplitMetricCard extends StatelessWidget {
   final String title;
   final String? subtitle;
@@ -1536,38 +2169,64 @@ class _SplitMetricCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFF1A2740),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.primary.withValues(alpha: 0.24)),
+        color: chrome.cardBackgroundAlt,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                title,
-                style: const TextStyle(fontWeight: FontWeight.w800),
-              ),
-              if (subtitle != null) ...[
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    subtitle!,
-                    textAlign: TextAlign.right,
-                    style: const TextStyle(
-                      color: AppColors.textSecondary,
-                      fontSize: 12,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w900,
+                        fontSize: 16,
+                      ),
                     ),
+                    if (subtitle != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        subtitle!,
+                        style: const TextStyle(
+                          color: AppColors.textSecondary,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  gradient: chrome.primaryGradient,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(
+                  trailingHint,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 12,
                   ),
                 ),
-              ],
+              ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 14),
           Row(
             children: [
               Expanded(
@@ -1596,14 +2255,6 @@ class _SplitMetricCard extends StatelessWidget {
                 ),
               ),
             ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            'Zapis: $trailingHint',
-            style: const TextStyle(
-              color: AppColors.textSecondary,
-              fontSize: 12,
-            ),
           ),
         ],
       ),
@@ -2012,7 +2663,10 @@ class _XpGainBreakdown extends StatefulWidget {
 }
 
 class _XpGainBreakdownState extends State<_XpGainBreakdown> {
-  static const Color _xpBarBlue = Color(0xFF3B82F6);
+  static const Color _xpTrack = Color(0xFF16213C);
+  static const Color _xpBarBlueStart = Color(0xFF7AA4FF);
+  static const Color _xpBarBlueEnd = Color(0xFF6B95FF);
+  static const Color _xpBarGreen = Color(0xFF4ADE80);
   int _visible = 0;
   late int _currentXp;
   double _progress = 0;
@@ -2072,7 +2726,12 @@ class _XpGainBreakdownState extends State<_XpGainBreakdown> {
                 children: [
                   Positioned.fill(
                     child: Container(
-                      color: Colors.black.withValues(alpha: 0.18),
+                      decoration: BoxDecoration(
+                        color: _xpTrack,
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.08),
+                        ),
+                      ),
                     ),
                   ),
                   Positioned.fill(
@@ -2080,7 +2739,13 @@ class _XpGainBreakdownState extends State<_XpGainBreakdown> {
                       alignment: Alignment.centerLeft,
                       widthFactor: v,
                       child: Container(
-                        color: _xpBarBlue,
+                        decoration: const BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [_xpBarBlueStart, _xpBarBlueEnd],
+                            begin: Alignment.centerLeft,
+                            end: Alignment.centerRight,
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -2105,7 +2770,18 @@ class _XpGainBreakdownState extends State<_XpGainBreakdown> {
                             child: FractionallySizedBox(
                               widthFactor: ((v - greenStart) / v)
                                   .clamp(0.0, 1.0),
-                              child: Container(color: const Color(0xFF22C55E)),
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: _xpBarGreen,
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: _xpBarGreen.withValues(alpha: 0.28),
+                                      blurRadius: 10,
+                                      offset: const Offset(0, 0),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -2149,114 +2825,6 @@ class _XpGain {
   const _XpGain(this.label, this.xp);
 }
 
-class _MiniTaskRow extends StatelessWidget {
-  final String title;
-  final int xp;
-  final bool done;
-  final String? details;
-
-  const _MiniTaskRow({
-    required this.title,
-    required this.xp,
-    required this.done,
-    this.details,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final canOpenDetails = details != null && details!.trim().isNotEmpty;
-    return InkWell(
-      onTap: !canOpenDetails
-          ? null
-          : () {
-              showModalBottomSheet<void>(
-                context: context,
-                showDragHandle: true,
-                backgroundColor: AppColors.surface2,
-                builder: (_) => Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w900,
-                          fontSize: 16,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        details!,
-                        style: const TextStyle(
-                          color: AppColors.textSecondary,
-                          height: 1.35,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          color: AppColors.surface2,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              done ? Icons.check_circle : Icons.info_outline,
-              size: 18,
-              color: done ? AppColors.success : AppColors.primary,
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                title,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 12,
-                ),
-              ),
-            ),
-            if (canOpenDetails) ...[
-              const Icon(
-                Icons.help_outline,
-                size: 16,
-                color: AppColors.textSecondary,
-              ),
-              const SizedBox(width: 8),
-            ],
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: AppColors.primary.withValues(alpha: 0.18),
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: AppColors.primary.withValues(alpha: 0.6)),
-              ),
-              child: Text(
-                '+$xp XP',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w900,
-                  fontSize: 11,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 String _recommendedMethod({
   required AppState state,
   required String spotId,
@@ -2295,11 +2863,6 @@ String? _recommendedBaitType({
   return entries.first.key;
 }
 
-String _dayKey(DateTime dt) {
-  final d = DateTime(dt.year, dt.month, dt.day);
-  return '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-}
-
 _BaitDefinition? _baitByCode(String? code) {
   if (code == null || code.trim().isEmpty) return null;
   for (final bait in _baitDefinitions) {
@@ -2309,6 +2872,72 @@ _BaitDefinition? _baitByCode(String? code) {
 }
 
 String? _methodForBaitCode(String? code) => _baitByCode(code)?.method;
+
+List<_BaitPickerOption> _baitPickerOptionsForMethod(String method) {
+  final source = _baitDefinitions.where((bait) => bait.method == method);
+  if (method == 'Spinning') {
+    return source
+        .map(
+          (bait) => _BaitPickerOption(
+            code: bait.code,
+            label: bait.name,
+            subtitle: bait.group,
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  final options = <_BaitPickerOption>[];
+  for (final bait in source) {
+    final variants = _uniqueOptions(bait.variants);
+    if (variants.isEmpty) {
+      options.add(
+        _BaitPickerOption(
+          code: bait.code,
+          label: bait.name,
+          subtitle: bait.group,
+        ),
+      );
+      continue;
+    }
+    for (final variant in variants) {
+      options.add(
+        _BaitPickerOption(
+          code: bait.code,
+          label: '${bait.name} • $variant',
+          detail: variant,
+          subtitle: bait.group,
+        ),
+      );
+    }
+  }
+  return options;
+}
+
+_BaitPickerOption? _selectedBaitPickerOption({
+  required List<_BaitPickerOption> options,
+  required String? baitType,
+  required String? baitDetail,
+}) {
+  for (final option in options) {
+    if (option.code != baitType) continue;
+    if ((option.detail ?? '') == (baitDetail ?? '')) return option;
+  }
+  return null;
+}
+
+String? _selectedBaitLabel({
+  required String method,
+  required String? baitType,
+  required String? baitDetail,
+}) {
+  final bait = _baitByCode(baitType);
+  if (bait == null) return null;
+  if (method == 'Spinning') return bait.name;
+  final detail = baitDetail?.trim();
+  if (detail == null || detail.isEmpty) return bait.name;
+  return '${bait.name} • $detail';
+}
 
 String? _findBaitCodeForRecommendation({
   required String baitName,
@@ -2323,9 +2952,15 @@ String? _findBaitCodeForRecommendation({
   return firstMatch?.code;
 }
 
-String? _composeBaitDetails({String? detail, String? color, String? groundbait}) {
+String? _composeBaitDetails({
+  String? detail,
+  String? color,
+  String? colorSecondary,
+  String? groundbait,
+}) {
   final detailText = detail?.trim();
   final colorText = color?.trim();
+  final colorSecondaryText = colorSecondary?.trim();
   final groundbaitText = groundbait?.trim();
   final normalizedGroundbait =
       (groundbaitText == null ||
@@ -2335,19 +2970,25 @@ String? _composeBaitDetails({String? detail, String? color, String? groundbait})
       : groundbaitText;
   final hasDetail = detailText != null && detailText.isNotEmpty;
   final hasColor = colorText != null && colorText.isNotEmpty;
-  if (!hasDetail && !hasColor && normalizedGroundbait == null) {
+  final hasSecondaryColor =
+      colorSecondaryText != null &&
+      colorSecondaryText.isNotEmpty &&
+      colorSecondaryText != colorText;
+  if (!hasDetail && !hasColor && !hasSecondaryColor && normalizedGroundbait == null) {
     return null;
   }
   final parts = <String>[];
   if (hasDetail) parts.add(detailText);
-  if (hasColor) parts.add('Kolor: $colorText');
+  if (hasColor && hasSecondaryColor) {
+    parts.add('Kolory: $colorText + $colorSecondaryText');
+  } else if (hasColor) {
+    parts.add('Kolor: $colorText');
+  } else if (hasSecondaryColor) {
+    parts.add('Kolor: $colorSecondaryText');
+  }
   if (normalizedGroundbait != null) parts.add('Zanęta: $normalizedGroundbait');
   if (parts.isEmpty) {
     return null;
   }
   return parts.join(' • ');
 }
-
-String _baitPrimaryLabel() => 'Przynęta';
-
-String _baitSecondaryLabel() => 'Wariant (opcjonalnie)';

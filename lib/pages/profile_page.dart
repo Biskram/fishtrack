@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:lucide_flutter/lucide_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../utils/constants.dart';
@@ -10,10 +11,8 @@ import '../services/app_state.dart';
 import '../utils/image_providers.dart';
 import '../widgets/app_gradient_button.dart';
 import '../widgets/app_gradient_card.dart';
-import '../widgets/xp_badge.dart';
 import '../ui/app_theme.dart';
 import 'settings_page.dart';
-import 'friends_search_page.dart';
 
 class ProfilePage extends StatelessWidget {
   const ProfilePage({super.key});
@@ -21,76 +20,17 @@ class ProfilePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = AppStateScope.of(context);
-    final biggest = state.getBiggestByLength();
-    final heaviest = state.getHeaviestByWeight();
-    final mostCaught = state.mostCaughtSpecies;
-    final topPosts = List.of(state.userPosts)
-      ..sort((a, b) => b.likes.compareTo(a.likes));
-    final totalLikes = state.userPosts.fold<int>(0, (s, p) => s + p.likes);
-
-    int streakDays() {
-      DateTime dayKey(DateTime d) => DateTime(d.year, d.month, d.day);
-      final days = <DateTime>{};
-      for (final c in state.catches) {
-        days.add(dayKey(c.createdAt));
-      }
-      var streak = 0;
-      var cursor = dayKey(DateTime.now());
-      while (days.contains(cursor)) {
-        streak++;
-        cursor = cursor.subtract(const Duration(days: 1));
-      }
-      return streak;
-    }
+    final chrome = context.chrome;
+    final recentPhotos = state.catches
+        .where((c) => (c.photoUrl ?? '').trim().isNotEmpty)
+        .take(3)
+        .toList(growable: false);
 
     final sections = <Widget>[
-      AppGradientCard(
-        backgroundColor: AppColors.accentBlue,
-        borderColor: null,
-        child: Row(
-          children: [
-            Container(
-              width: 54,
-              height: 54,
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.18),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
-              ),
-              child: const Icon(Icons.person, color: Colors.white),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    state.username,
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w900,
-                        ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    state.email.isEmpty ? state.region : state.email,
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.78),
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            XPBadge(xp: state.xp),
-          ],
-        ),
-      ),
-      const SizedBox(height: 12),
       _LevelCard(state: state),
       const SizedBox(height: 14),
       Text(
-        'Twoje rekordy',
+        'Ostatnie zdjęcia',
         style: Theme.of(context).textTheme.titleMedium?.copyWith(
               color: Colors.white,
               fontWeight: FontWeight.w900,
@@ -98,161 +38,53 @@ class ProfilePage extends StatelessWidget {
       ),
       const SizedBox(height: 10),
       Row(
-        children: [
-          Expanded(
-            child: _RecordTile(
-              title: 'Najdłuższa',
-              value: biggest == null ? '—' : '${biggest.fish}\n${biggest.lengthCm} cm',
-              asset: 'Puchar.png',
+        children: List.generate(3, (index) {
+          final photo = index < recentPhotos.length ? recentPhotos[index] : null;
+          final spotName = photo == null
+              ? null
+              : state.sessions
+                  .where((session) => session.id == photo.sessionId)
+                  .map((session) => session.spot.name)
+                  .cast<String?>()
+                  .firstOrNull;
+          return Expanded(
+            child: Padding(
+              padding: EdgeInsets.only(right: index == 2 ? 0 : 10),
+              child: photo == null
+                  ? const _EmptyPhotoSlot()
+                  : _RecentPhotoTile(
+                      catchEntry: photo,
+                      spotName: spotName ?? 'Miejscówka',
+                    ),
             ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: _RecordTile(
-              title: 'Najcięższa',
-              value: heaviest == null ? '—' : '${heaviest.fish}\n${heaviest.weightKg} kg',
-              asset: 'Puchar.png',
-            ),
-          ),
-        ],
+          );
+        }),
       ),
-      const SizedBox(height: 12),
-      if (mostCaught != null)
-        AppGradientCard(
-          padding: const EdgeInsets.all(14),
-          child: Row(
-            children: [
-              const Icon(Icons.set_meal_rounded, color: AppColors.primary),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Najczęściej łowiona',
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.72),
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-              Text(
-                mostCaught,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w900,
-                ),
-              ),
-            ],
-          ),
-        ),
-      const SizedBox(height: 14),
-      Row(
-        children: [
-          Expanded(
-            child: Text(
-              'Najpopularniejsze zdjęcia',
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w900,
-                  ),
-            ),
-          ),
-          if (topPosts.isNotEmpty)
-            GestureDetector(
-              onTap: () => Share.share(
-                'Sprawdź mój profil w FishTrack: ${state.username}',
-              ),
-              child: Text(
-                'Udostępnij',
-                style: TextStyle(
-                  color: AppColors.primary.withValues(alpha: 0.95),
-                  fontWeight: FontWeight.w900,
-                ),
-              ),
-            ),
-        ],
-      ),
-      const SizedBox(height: 10),
-      if (topPosts.isEmpty)
-        const AppGradientCard(
-          child: Text(
-            'Brak udostępnionych zdjęć.',
-            style: TextStyle(color: AppColors.textSecondary),
-          ),
-        )
-      else
-        SizedBox(
-          height: 84,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: topPosts.length.clamp(0, 8),
-            separatorBuilder: (_, __) => const SizedBox(width: 10),
-            itemBuilder: (context, i) {
-              final p = topPosts[i];
-              return ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: AspectRatio(
-                  aspectRatio: 1,
-                  child: Image(
-                    image: appThumbnailProvider(p.imageUrl, maxWidth: 320),
-                    fit: BoxFit.cover,
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
       const SizedBox(height: 12),
       AppGradientCard(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Aktywność',
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w900,
-                  ),
-            ),
-            const SizedBox(height: 10),
-            _ActivityRow(
-              icon: Icons.public_rounded,
-              title: 'Udostępnione posty',
-              subtitle: 'Publiczne zdjęcia',
-              value: '${state.userPosts.length}',
-            ),
-            const SizedBox(height: 10),
-            _ActivityRow(
-              icon: Icons.favorite_rounded,
-              title: 'Łączna liczba like',
-              subtitle: 'Na wszystkich postach',
-              value: '$totalLikes',
-            ),
-            const SizedBox(height: 10),
-            _ActivityRow(
-              icon: Icons.calendar_month_rounded,
-              title: 'Seria wędkowania',
-              subtitle: 'Kolejne dni',
-              value: '${streakDays()} dni',
-            ),
+        gradient: LinearGradient(
+          colors: [
+            chrome.cardBackgroundAlt,
+            chrome.cardBackground,
           ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
         ),
-      ),
-      const SizedBox(height: 12),
-      AppGradientCard(
+        borderColor: Colors.white.withValues(alpha: 0.08),
         padding: const EdgeInsets.all(14),
         child: Row(
           children: [
             Expanded(
               child: AppGradientButton(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => const FriendsSearchPage()),
+                onPressed: () => Share.share(
+                  'Sprawdź mój profil w FishTrack: ${state.username}',
                 ),
                 child: const Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.search, size: 18),
+                    Icon(LucideIcons.share2, size: 18),
                     SizedBox(width: 10),
-                    Text('Znajomi'),
+                    Text('Udostępnij profil'),
                   ],
                 ),
               ),
@@ -266,7 +98,7 @@ class ProfilePage extends StatelessWidget {
                 child: const Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.settings, size: 18),
+                    Icon(LucideIcons.settings, size: 18),
                     SizedBox(width: 10),
                     Text('Ustawienia'),
                   ],
@@ -279,20 +111,12 @@ class ProfilePage extends StatelessWidget {
     ];
 
     return Scaffold(
+      backgroundColor: context.chrome.pageBackground,
       appBar: AppBar(
         title: const Text('Profil'),
       ),
       body: Container(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [
-              const Color(0xFF061A3A).withValues(alpha: 0.45),
-              AppColors.background,
-            ],
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-          ),
-        ),
+        color: context.chrome.pageBackground,
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: sections
@@ -300,6 +124,510 @@ class ProfilePage extends StatelessWidget {
               .fadeIn(duration: 220.ms, curve: Curves.easeOutCubic)
               .slideY(begin: 0.05, end: 0, curve: Curves.easeOutCubic),
         ),
+      ),
+    );
+  }
+}
+
+class _RecentPhotoTile extends StatelessWidget {
+  final CaughtFish catchEntry;
+  final String spotName;
+
+  const _RecentPhotoTile({
+    required this.catchEntry,
+    required this.spotName,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final imageUrl = (catchEntry.photoUrl ?? '').trim();
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () {
+          showDialog<void>(
+            context: context,
+            builder: (_) => _ProfileCatchPhotoDialog(
+              catchEntry: catchEntry,
+              spotName: spotName,
+            ),
+          );
+        },
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(18),
+          child: AspectRatio(
+            aspectRatio: 0.82,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Image(
+                  image: appThumbnailProvider(imageUrl, maxWidth: 480),
+                  fit: BoxFit.cover,
+                ),
+                Positioned(
+                  left: 8,
+                  right: 8,
+                  bottom: 8,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.34),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.10),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            catchEntry.fish,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w900,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Icon(
+                          LucideIcons.expand,
+                          size: 14,
+                          color: Colors.white.withValues(alpha: 0.88),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EmptyPhotoSlot extends StatelessWidget {
+  const _EmptyPhotoSlot();
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    return AspectRatio(
+      aspectRatio: 0.82,
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [
+              chrome.cardBackgroundAlt,
+              chrome.cardBackground,
+            ],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              LucideIcons.imageOff,
+              color: chrome.primaryAccentStrong.withValues(alpha: 0.88),
+              size: 22,
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Brak zdjęcia',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.72),
+                fontWeight: FontWeight.w800,
+                fontSize: 12,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ProfileCatchPhotoDialog extends StatelessWidget {
+  final CaughtFish catchEntry;
+  final String spotName;
+
+  const _ProfileCatchPhotoDialog({
+    required this.catchEntry,
+    required this.spotName,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    final imageUrl = (catchEntry.photoUrl ?? '').trim();
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.all(14),
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [
+              chrome.cardBackgroundAlt,
+              chrome.cardBackground,
+            ],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.24),
+              blurRadius: 24,
+              offset: const Offset(0, 14),
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ClipRRect(
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+              child: AspectRatio(
+                aspectRatio: 0.92,
+                child: InteractiveViewer(
+                  minScale: 1,
+                  maxScale: 4,
+                  child: Image(
+                    image: appImageProvider(imageUrl),
+                    fit: BoxFit.cover,
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          catchEntry.fish,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 22,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: chrome.primaryAccentStrong.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: chrome.primaryAccentStrong.withValues(alpha: 0.24),
+                          ),
+                        ),
+                        child: Text(
+                          catchEntry.method,
+                          style: TextStyle(
+                            color: chrome.primaryAccentStrong,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.04),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.08),
+                      ),
+                    ),
+                    child: Column(
+                      children: [
+                        _ProfilePhotoInfoRow(
+                          icon: LucideIcons.mapPin,
+                          label: 'Miejscówka',
+                          value: spotName,
+                        ),
+                        _ProfilePhotoInfoRow(
+                          icon: LucideIcons.calendarDays,
+                          label: 'Dzień',
+                          value: _profileCatchDateLabel(catchEntry.createdAt),
+                        ),
+                        if ((catchEntry.baitType ?? '').trim().isNotEmpty)
+                          _ProfilePhotoInfoRow(
+                            icon: LucideIcons.fish,
+                            label: 'Przynęta',
+                            value: catchEntry.baitType!.trim(),
+                          ),
+                        if ((catchEntry.baitColor ?? '').trim().isNotEmpty)
+                          _ProfilePhotoInfoRow(
+                            icon: LucideIcons.palette,
+                            label: 'Szczegóły',
+                            value: catchEntry.baitColor!.trim(),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      _ProfilePhotoMetric(
+                        label: 'Długość',
+                        value: catchEntry.lengthCm == null
+                            ? 'Brak danych'
+                            : '${catchEntry.lengthCm} cm',
+                      ),
+                      _ProfilePhotoMetric(
+                        label: 'Waga',
+                        value: catchEntry.weightKg == null
+                            ? 'Brak danych'
+                            : '${catchEntry.weightKg!.toStringAsFixed(1)} kg',
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    child: AppGradientButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: const Text('Zamknij'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ProfilePhotoInfoRow extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String value;
+
+  const _ProfilePhotoInfoRow({
+    required this.icon,
+    required this.label,
+    required this.value,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 16, color: chrome.primaryAccentStrong),
+          const SizedBox(width: 10),
+          SizedBox(
+            width: 84,
+            child: Text(
+              label,
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.62),
+                fontWeight: FontWeight.w700,
+                fontSize: 12,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w800,
+                fontSize: 13,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ProfilePhotoMetric extends StatelessWidget {
+  final String label;
+  final String value;
+
+  const _ProfilePhotoMetric({
+    required this.label,
+    required this.value,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: chrome.primaryAccentStrong.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: chrome.primaryAccentStrong.withValues(alpha: 0.18),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.68),
+              fontWeight: FontWeight.w700,
+              fontSize: 11,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            value,
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w900,
+              fontSize: 13,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String _profileCatchDateLabel(DateTime date) {
+  final d = date.toLocal();
+  final day = d.day.toString().padLeft(2, '0');
+  final month = d.month.toString().padLeft(2, '0');
+  final year = d.year.toString();
+  return '$day.$month.$year';
+}
+
+class _ProfileStatsStrip extends StatelessWidget {
+  final int totalFish;
+  final int totalSpecies;
+  final int totalLikes;
+
+  const _ProfileStatsStrip({
+    required this.totalFish,
+    required this.totalSpecies,
+    required this.totalLikes,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    return AppGradientCard(
+      padding: const EdgeInsets.all(14),
+      child: Row(
+        children: [
+          Expanded(
+            child: _ProfileStat(
+              icon: LucideIcons.fish,
+              label: 'Ryby',
+              value: '$totalFish',
+              color: chrome.primaryAccentStrong,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: _ProfileStat(
+              icon: LucideIcons.badgeCheck,
+              label: 'Gatunki',
+              value: '$totalSpecies',
+              color: const Color(0xFF34D399),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: _ProfileStat(
+              icon: LucideIcons.heart,
+              label: 'Like',
+              value: '$totalLikes',
+              color: const Color(0xFFFF7AAE),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ProfileStat extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String value;
+  final Color color;
+
+  const _ProfileStat({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: color.withValues(alpha: 0.28)),
+      ),
+      child: Column(
+        children: [
+          Icon(icon, color: color, size: 20),
+          const SizedBox(height: 8),
+          Text(
+            value,
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w900,
+              fontSize: 18,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            label,
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.68),
+              fontWeight: FontWeight.w800,
+              fontSize: 11,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -320,17 +648,18 @@ class _ActivityRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     return Row(
       children: [
         Container(
           width: 40,
           height: 40,
           decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: 0.12),
+            color: chrome.cardBackgroundAlt,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+            border: Border.all(color: chrome.cardBorder),
           ),
-          child: Icon(icon, color: AppColors.primary),
+          child: Icon(icon, color: chrome.primaryAccent),
         ),
         const SizedBox(width: 12),
         Expanded(
@@ -348,7 +677,7 @@ class _ActivityRow extends StatelessWidget {
               Text(
                 subtitle,
                 style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.62),
+                  color: chrome.mutedText,
                   fontWeight: FontWeight.w700,
                   fontSize: 12,
                 ),
@@ -399,7 +728,11 @@ class _StatsCard extends StatelessWidget {
     ];
 
     return AppGradientCard(
-      backgroundColor: AppColors.accentBlue,
+      gradient: const LinearGradient(
+        colors: [Color(0xFF7AA4FF), Color(0xFF6B95FF)],
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+      ),
       borderColor: null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -475,16 +808,35 @@ class _RecordTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.16),
+        gradient: LinearGradient(
+          colors: [
+            chrome.cardBackgroundAlt,
+            chrome.cardBackground,
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
       ),
       child: Row(
         children: [
-          Image.asset(asset, width: 26, height: 26, fit: BoxFit.contain),
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [Color(0xFF7AA4FF), Color(0xFF6B95FF)],
+              ),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            padding: const EdgeInsets.all(5),
+            child: Image.asset(asset, fit: BoxFit.contain),
+          ),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -493,7 +845,7 @@ class _RecordTile extends StatelessWidget {
                 Text(
                   title,
                   style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.78),
+                    color: Colors.white.withValues(alpha: 0.72),
                     fontWeight: FontWeight.w800,
                     fontSize: 11,
                   ),
@@ -525,7 +877,11 @@ class _BadgesCard extends StatelessWidget {
   Widget build(BuildContext context) {
     const badges = ['Początkujący', 'Wędkarz', 'Gruba Ryba'];
     return AppGradientCard(
-      backgroundColor: AppColors.accentBlue,
+      gradient: const LinearGradient(
+        colors: [Color(0xFF7AA4FF), Color(0xFF6B95FF)],
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+      ),
       borderColor: null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -570,54 +926,6 @@ class _BadgesCard extends StatelessWidget {
   }
 }
 
-class _ActionsCard extends StatelessWidget {
-  final VoidCallback onSearch;
-  final VoidCallback onShare;
-  final VoidCallback onSettings;
-
-  const _ActionsCard({
-    required this.onSearch,
-    required this.onShare,
-    required this.onSettings,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return AppGradientCard(
-      backgroundColor: AppColors.accentBlue,
-      borderColor: null,
-      padding: const EdgeInsets.all(14),
-      child: Row(
-        children: [
-          Expanded(
-            child: _ActionTile(
-              icon: Icons.person_search,
-              label: 'Znajdź wędkarzy',
-              onTap: onSearch,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: _ActionTile(
-              icon: Icons.share_outlined,
-              label: 'Udostępnij profil',
-              onTap: onShare,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: _ActionTile(
-              icon: Icons.settings_outlined,
-              label: 'Ustawienia',
-              onTap: onSettings,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _ActionTile extends StatelessWidget {
   final IconData icon;
   final String label;
@@ -631,6 +939,7 @@ class _ActionTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -650,7 +959,7 @@ class _ActionTile extends StatelessWidget {
                     color: Colors.white.withValues(alpha: 0.18),
                   ),
                 ),
-                child: Icon(icon, color: Colors.white),
+                child: Icon(icon, color: chrome.primaryAccentStrong),
               ),
               const SizedBox(height: 6),
               Text(
@@ -713,6 +1022,16 @@ class _LevelCard extends StatelessWidget {
     final badge = _LevelBadgeData.fromLevel(level);
 
     return AppGradientCard(
+      gradient: LinearGradient(
+        colors: [
+          const Color(0xFF223359),
+          context.chrome.cardBackgroundAlt,
+          context.chrome.cardBackground,
+        ],
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+      ),
+      borderColor: Colors.white.withValues(alpha: 0.08),
       onTap: () => _openDetails(context, level, xp),
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -728,33 +1047,56 @@ class _LevelCard extends StatelessWidget {
                   children: [
                     Text(
                       current.name,
-                      style: Theme.of(
-                        context,
-                      ).textTheme.titleMedium?.copyWith(color: Colors.white),
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w900,
+                      ),
                     ),
                     const SizedBox(height: 4),
                     Text(
                       'Level $level • XP $xp / $nextXp',
                       style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.72),
+                        color: Colors.white.withValues(alpha: 0.74),
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                   ],
                 ),
               ),
               const Icon(Icons.chevron_right, color: Colors.white70),
+              // keep a standard chevron; the icon accent is elsewhere
             ],
           ),
           const SizedBox(height: 12),
           _LevelProgressBar(progress: progress),
           const SizedBox(height: 6),
-          Text(
-            next == null
-                ? 'Maksymalny poziom'
-                : 'Do następnego: ${next.minXp - xp} XP',
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.72),
-              fontWeight: FontWeight.w700,
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.04),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  LucideIcons.sparkles,
+                  size: 16,
+                  color: context.chrome.primaryAccentStrong,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    next == null
+                        ? 'Maksymalny poziom'
+                        : 'Do następnego: ${next.minXp - xp} XP',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.78),
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -765,9 +1107,10 @@ class _LevelCard extends StatelessWidget {
   void _openDetails(BuildContext context, int level, int xp) {
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: AppColors.surface,
+      backgroundColor: context.chrome.cardBackgroundAlt,
       showDragHandle: true,
       builder: (context) {
+        final chrome = context.chrome;
         return SafeArea(
           child: ListView(
             padding: const EdgeInsets.all(16),
@@ -793,12 +1136,12 @@ class _LevelCard extends StatelessWidget {
                   child: Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: isActive ? AppColors.surface2 : AppColors.surface,
+                      color: isActive ? chrome.cardBackground : chrome.cardBackgroundAlt,
                       borderRadius: BorderRadius.circular(16),
                       border: Border.all(
                         color: isActive
-                            ? AppColors.primary.withValues(alpha: 0.5)
-                            : AppColors.divider,
+                            ? chrome.primaryAccent.withValues(alpha: 0.45)
+                            : chrome.cardBorder,
                       ),
                     ),
                     child: Row(
@@ -812,14 +1155,14 @@ class _LevelCard extends StatelessWidget {
                               fontWeight: FontWeight.w800,
                               color: isActive
                                   ? Colors.white
-                                  : AppColors.textPrimary,
+                                  : Colors.white,
                             ),
                           ),
                         ),
                         Text(
                           '${e.value.minXp} XP',
-                          style: const TextStyle(
-                            color: AppColors.textSecondary,
+                          style: TextStyle(
+                            color: chrome.mutedText,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
@@ -876,6 +1219,7 @@ class _LevelSummary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     final current = AppConfig.currentLevel(xp);
     final next = AppConfig.nextLevel(xp);
     final progress = AppConfig.progressToNext(xp);
@@ -884,9 +1228,9 @@ class _LevelSummary extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.surface2,
+        color: chrome.cardBackground,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppColors.divider),
+        border: Border.all(color: chrome.cardBorder),
       ),
       child: Row(
         children: [
@@ -908,7 +1252,7 @@ class _LevelSummary extends StatelessWidget {
                       ? 'Maksymalny poziom'
                       : 'Do następnego: ${next.minXp - xp} XP',
                   style: const TextStyle(
-                    color: AppColors.textSecondary,
+                    color: Colors.white70,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -929,12 +1273,13 @@ class _XpRule extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.bolt, size: 18, color: AppColors.primary),
+          Icon(LucideIcons.zap, size: 18, color: chrome.primaryAccent),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -947,8 +1292,8 @@ class _XpRule extends StatelessWidget {
                 const SizedBox(height: 2),
                 Text(
                   note,
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
+                  style: TextStyle(
+                    color: chrome.mutedText,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -969,13 +1314,14 @@ class _LevelProgressBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     return ClipRRect(
       borderRadius: BorderRadius.circular(999),
       child: SizedBox(
         height: 8,
         child: Stack(
           children: [
-            Positioned.fill(child: Container(color: AppColors.surface)),
+            Positioned.fill(child: Container(color: chrome.cardBackgroundAlt)),
             Positioned.fill(
               child: FractionallySizedBox(
                 alignment: Alignment.centerLeft,
@@ -1071,7 +1417,7 @@ class _LevelBadge extends StatelessWidget {
         data.asset,
         fit: BoxFit.contain,
         errorBuilder: (_, __, ___) =>
-            const Icon(Icons.emoji_events, color: Colors.white),
+            const Icon(LucideIcons.trophy, color: Colors.white),
       ),
     );
   }

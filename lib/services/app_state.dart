@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/feed_post.dart';
 import '../models/spot.dart';
 import '../models/spot_rating.dart';
+import '../ui/app_style_mode.dart';
 import '../utils/app_config.dart';
 import 'backend_api.dart';
 
@@ -13,6 +14,7 @@ class AppState extends ChangeNotifier {
   String? _initError;
   bool _backendOnline = false;
   bool _bootstrapping = false;
+  bool _authenticated = false;
 
   int _xp = 0;
   String _email = '';
@@ -24,6 +26,7 @@ class AppState extends ChangeNotifier {
   int _trustCooldownSecondsRemaining = 0;
   int _trustAgeDays = 0;
   int _unreadNotifications = 0;
+  AppStyleMode _styleMode = AppStyleMode.forecastNavy;
 
   FishingSession? _activeSession;
   final List<FishingSession> _sessions = [];
@@ -38,6 +41,7 @@ class AppState extends ChangeNotifier {
   final Set<String> _dailyFreeFishClaims = {};
   final Map<String, String> _activityViewByDay = {};
   final List<String> _favoriteSpots = [];
+  int _savedWatersRevision = 0;
 
   AppState() {
     _bootstrap();
@@ -46,6 +50,7 @@ class AppState extends ChangeNotifier {
   bool get ready => _ready;
   String? get initError => _initError;
   bool get backendOnline => _backendOnline;
+  bool get isAuthenticated => _authenticated;
 
   int get xp => _xp;
   String get email => _email;
@@ -57,12 +62,14 @@ class AppState extends ChangeNotifier {
   int get trustCooldownSecondsRemaining => _trustCooldownSecondsRemaining;
   int get trustAgeDays => _trustAgeDays;
   int get unreadNotifications => _unreadNotifications;
+  AppStyleMode get styleMode => _styleMode;
 
   FishingSession? get activeSession => _activeSession;
   List<FishingSession> get sessions => List.unmodifiable(_sessions);
   List<CaughtFish> get catches => List.unmodifiable(_catches);
   List<FeedPost> get userPosts => List.unmodifiable(_userPosts);
   List<String> get favoriteSpots => List.unmodifiable(_favoriteSpots);
+  int get savedWatersRevision => _savedWatersRevision;
 
   int get level => _levelForXp(_xp);
   String get levelName => _levelNameFor(level);
@@ -163,19 +170,71 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> switchDemoAccount(String email) async {
-    if (!_api.isConfigured) return;
-    _ready = false;
-    _initError = null;
-    _backendOnline = false;
+  void toggleStyleMode() {
+    _styleMode = _styleMode == AppStyleMode.homeBlue
+        ? AppStyleMode.forecastNavy
+        : AppStyleMode.homeBlue;
+    notifyListeners();
+  }
+
+  void setStyleMode(AppStyleMode mode) {
+    if (_styleMode == mode) return;
+    _styleMode = mode;
+    notifyListeners();
+  }
+
+  void _resetUserState() {
+    _xp = 0;
+    _email = '';
+    _username = 'Wędkarz';
+    _trustLevel = 'NEW';
+    _trustDailyCap = 0;
+    _trustRemainingToday = 0;
+    _trustCooldownSecondsRemaining = 0;
+    _trustAgeDays = 0;
     _unreadNotifications = 0;
     _activeSession = null;
     _sessions.clear();
     _catches.clear();
+    _likedPostIds.clear();
+    _spotRatings.clear();
+    _spotRewardClaimed.clear();
     _userPosts.clear();
+    _dailyBonusSpeciesCount.clear();
+    _dailyBonusUsedSpecies.clear();
+    _dailyFreeFishClaims.clear();
+    _activityViewByDay.clear();
+    _favoriteSpots.clear();
+  }
+
+  Future<void> signIn({
+    required String login,
+    required String password,
+  }) async {
+    _ready = false;
+    _initError = null;
     notifyListeners();
-    await _api.useDemoAccount(email);
-    await _bootstrap();
+    try {
+      await _api.login(login: login, password: password);
+      _authenticated = true;
+      await _bootstrap();
+    } catch (e) {
+      _authenticated = false;
+      _ready = true;
+      _initError = null;
+      notifyListeners();
+      rethrow;
+    }
+  }
+
+  Future<void> signOut() async {
+    await _api.logout();
+    _authenticated = false;
+    _ready = true;
+    _initError = null;
+    _backendOnline = false;
+    _resetUserState();
+    notifyListeners();
   }
 
   Future<bool> rateSpotRemote(
@@ -384,6 +443,7 @@ class AppState extends ChangeNotifier {
   }) async {
     final normalizedFish = fish.trim();
     if (normalizedFish.isEmpty || photoUrl.trim().isEmpty) return null;
+    final localPhotoUrl = photoUrl.trim();
 
     final beforeStats = fishDexStats[normalizedFish];
     final prevCount = beforeStats?.count ?? 0;
@@ -398,12 +458,15 @@ class AppState extends ChangeNotifier {
 
     if (_backendOnline && !(session?.id.startsWith('session_') ?? false)) {
       try {
+        final storedPhotoUrl = _isRemotePhotoUrl(localPhotoUrl)
+            ? localPhotoUrl
+            : await _api.uploadCatchPhoto(localPhotoUrl);
         final json = isQuick
             ? await _api.quickCatch(
                 spotId: useSpot.id,
                 method: _methodToApi(method),
                 fish: normalizedFish,
-                photoUrl: photoUrl.trim(),
+                photoUrl: storedPhotoUrl,
                 photoSource: photoSource,
                 sharePublic: sharePublic,
                 capturedAt: capturedAt,
@@ -420,7 +483,7 @@ class AppState extends ChangeNotifier {
                 sessionId: session.id,
                 method: _methodToApi(method),
                 fish: normalizedFish,
-                photoUrl: photoUrl.trim(),
+                photoUrl: storedPhotoUrl,
                 photoSource: photoSource,
                 sharePublic: sharePublic,
                 capturedAt: capturedAt,
@@ -548,12 +611,16 @@ class AppState extends ChangeNotifier {
       method: method,
       fish: normalizedFish,
       quantity: 1,
-      photoUrl: photoUrl.trim(),
+      photoUrl: localPhotoUrl,
       photoSource: photoSource,
-      publishStatus: (photoSource == 'CAMERA' && sharePublic)
+      publishStatus: (photoSource == 'CAMERA' &&
+              sharePublic &&
+              _isRemotePhotoUrl(localPhotoUrl))
           ? 'PUBLISHED'
           : 'PRIVATE',
-      publishMessage: (photoSource == 'CAMERA' && sharePublic)
+      publishMessage: (photoSource == 'CAMERA' &&
+              sharePublic &&
+              _isRemotePhotoUrl(localPhotoUrl))
           ? 'Opublikowano.'
           : 'Dodano do historii.',
       lengthCm: lengthCm,
@@ -576,7 +643,11 @@ class AppState extends ChangeNotifier {
       _dailyBonusUsedSpecies.add(speciesDayKey);
       _dailyBonusSpeciesCount[day] = bonusCount + 1;
     }
-    if (photoSource == 'CAMERA' && sharePublic) _xp += AppConfig.xpShareCatch;
+    if (photoSource == 'CAMERA' &&
+        sharePublic &&
+        _isRemotePhotoUrl(localPhotoUrl)) {
+      _xp += AppConfig.xpShareCatch;
+    }
 
     notifyListeners();
     return entry;
@@ -779,6 +850,11 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  void markSavedWatersChanged() {
+    _savedWatersRevision++;
+    notifyListeners();
+  }
+
   FishingSession _ensureDailySession(FishingSpot spot) {
     final today = _todayKey();
     for (final s in _sessions) {
@@ -821,7 +897,17 @@ class AppState extends ChangeNotifier {
         return;
       }
 
-      await _api.ensureDemoAuth();
+      if (!_api.isAuthed) {
+        _authenticated = false;
+        _ready = true;
+        _initError = null;
+        _resetUserState();
+        notifyListeners();
+        _bootstrapping = false;
+        return;
+      }
+
+      _authenticated = true;
       await _api.processPendingPublications();
 
       final me = await _api.getMe();
@@ -933,6 +1019,7 @@ class AppState extends ChangeNotifier {
       _initError = null;
       notifyListeners();
     } catch (e) {
+      _authenticated = false;
       _ready = true;
       _backendOnline = false;
       _initError = e.toString();
@@ -1106,6 +1193,11 @@ class EndSessionResult {
 String _dayKey(DateTime dt) {
   final d = DateTime(dt.year, dt.month, dt.day);
   return '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+}
+
+bool _isRemotePhotoUrl(String value) {
+  final normalized = value.trim().toLowerCase();
+  return normalized.startsWith('http://') || normalized.startsWith('https://');
 }
 
 int _levelForXp(int xp) => AppConfig.levelForXp(xp);

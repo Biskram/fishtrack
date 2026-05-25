@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../utils/constants.dart';
-
+import '../ui/app_theme.dart';
 class AppSegment<T> {
   final T value;
   final String label;
@@ -30,6 +29,7 @@ class AppSegmentedControl<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     final selectedIndex = segments.indexWhere((s) => s.value == value);
     final activeIndex = selectedIndex < 0 ? 0 : selectedIndex;
 
@@ -39,9 +39,9 @@ class AppSegmentedControl<T> extends StatelessWidget {
         final segmentWidth = totalWidth / segments.length;
         return Container(
           decoration: BoxDecoration(
-            color: AppColors.surface2.withValues(alpha: 0.98),
+            color: chrome.cardBackgroundAlt.withValues(alpha: 0.96),
             borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: AppColors.surface4.withValues(alpha: 0.7)),
+            border: Border.all(color: chrome.cardBorder),
           ),
           padding: padding,
           child: SizedBox(
@@ -59,11 +59,18 @@ class AppSegmentedControl<T> extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 3),
                     child: DecoratedBox(
                       decoration: BoxDecoration(
-                        color: AppColors.surface3,
+                        gradient: chrome.primaryGradient,
                         borderRadius: BorderRadius.circular(999),
                         border: Border.all(
-                          color: AppColors.surface4.withValues(alpha: 0.8),
+                          color: Colors.white.withValues(alpha: 0.18),
                         ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: chrome.favoriteSpotShadow.withValues(alpha: 0.35),
+                            blurRadius: 10,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -85,9 +92,9 @@ class AppSegmentedControl<T> extends StatelessWidget {
                               style: TextStyle(
                                 color: segment.enabled
                                     ? (segment.value == value
-                                        ? AppColors.textPrimary
-                                        : AppColors.textSecondary)
-                                    : AppColors.textSecondary.withValues(
+                                        ? Colors.white
+                                        : chrome.navUnselected)
+                                    : chrome.navUnselected.withValues(
                                         alpha: 0.5,
                                       ),
                                 fontWeight:

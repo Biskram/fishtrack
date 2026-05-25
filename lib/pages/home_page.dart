@@ -1,14 +1,13 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:lucide_flutter/lucide_flutter.dart';
 
+import '../ui/app_theme.dart';
 import '../utils/constants.dart';
 import '../utils/helpers.dart';
 import '../services/api_service.dart';
 import '../services/app_state.dart';
 import '../services/app_shell_actions.dart';
-import '../utils/app_config.dart';
 import '../models/forecast.dart';
 import '../models/hydro_name_item.dart';
 import '../models/saved_water.dart';
@@ -20,7 +19,6 @@ import '../widgets/app_gradient_card.dart';
 import '../widgets/app_segmented_control.dart';
 import 'forecast_page.dart';
 import 'spot_community_page.dart';
-import 'spot_details_page.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -30,11 +28,15 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
+  static const double _floatingTopBarHeight = 64;
   final ApiService _api = ApiService();
   final LocationService _location = const LocationService();
   late Future<_HomeData> _future;
   bool _initialized = false;
-  bool _heroExpanded = false;
+  bool _topBarVisible = true;
+  double _lastScrollOffset = 0;
+  AppState? _appState;
+  int _seenSavedWatersRevision = -1;
 
   @override
   void initState() {
@@ -44,41 +46,100 @@ class _HomePageState extends State<HomePage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final state = AppStateScope.of(context);
+    if (!identical(_appState, state)) {
+      _appState?.removeListener(_handleAppStateChanged);
+      _appState = state;
+      _seenSavedWatersRevision = state.savedWatersRevision;
+      state.addListener(_handleAppStateChanged);
+    }
     if (_initialized) return;
+    _future = _load();
+    _initialized = true;
+  }
+
+  @override
+  void dispose() {
+    _appState?.removeListener(_handleAppStateChanged);
+    super.dispose();
+  }
+
+  void _handleAppStateChanged() {
+    final state = _appState;
+    if (state == null || !_initialized || !mounted) return;
+    final revision = state.savedWatersRevision;
+    if (revision == _seenSavedWatersRevision) return;
+    _seenSavedWatersRevision = revision;
     setState(() {
       _future = _load();
     });
-    _initialized = true;
   }
 
   Future<_HomeData> _load() async {
     final pos = await _location.getCurrentLocation();
     final userPos = pos ?? (52.2297, 21.0122);
     final waters = await _api.getMyWaters();
-    final Map<String, ForecastData> forecasts = {};
-    for (final w in waters) {
-      try {
-        forecasts[w.spotId] = await _api.getForecast(w.spotId);
-      } catch (_) {}
-    }
-    final recommendedRaw = await _api.getWatersNear(
-      lat: userPos.$1,
-      lng: userPos.$2,
-      radiusKm: 35,
-      limit: 18,
-      namedOnly: true,
+    final forecastsFuture = _loadForecasts(waters);
+    final recommendationsFuture = _loadRecommendations(
+      userPos: userPos,
+      waters: waters,
     );
+
+    return _HomeData(
+      waters: waters,
+      forecasts: await forecastsFuture,
+      recommended: await recommendationsFuture,
+      userPos: userPos,
+    );
+  }
+
+  Future<Map<String, ForecastData>> _loadForecasts(
+    List<SavedWater> waters,
+  ) async {
+    final Map<String, ForecastData> forecasts = {};
+    final results = await Future.wait(
+      waters.map((water) async {
+        try {
+          final forecast = await _api
+              .getForecast(water.spotId)
+              .timeout(const Duration(seconds: 8));
+          return MapEntry(water.spotId, forecast);
+        } catch (_) {
+          return null;
+        }
+      }),
+    );
+
+    for (final result in results) {
+      if (result != null) forecasts[result.key] = result.value;
+    }
+    return forecasts;
+  }
+
+  Future<List<WaterBody>> _loadRecommendations({
+    required (double, double) userPos,
+    required List<SavedWater> waters,
+  }) async {
+    List<WaterBody> recommendedRaw;
+    try {
+      recommendedRaw = await _api
+          .getWatersNear(
+            lat: userPos.$1,
+            lng: userPos.$2,
+            radiusKm: 35,
+            limit: 18,
+            namedOnly: true,
+          )
+          .timeout(const Duration(seconds: 8));
+    } catch (_) {
+      return const [];
+    }
+
     final takenNames = waters.map((w) => w.nameKey).toSet();
-    final recommended = recommendedRaw
+    return recommendedRaw
         .where((w) => (w.name ?? '').trim().isNotEmpty)
         .where((w) => !takenNames.contains(normalizeNameKey(w.name ?? '')))
         .toList(growable: false);
-    return _HomeData(
-      waters: waters,
-      forecasts: forecasts,
-      recommended: recommended,
-      userPos: userPos,
-    );
   }
 
   Future<void> refreshData() async {
@@ -88,6 +149,23 @@ class _HomePageState extends State<HomePage> {
     await _future;
   }
 
+  bool _handleHomeScroll(ScrollNotification notification) {
+    if (notification.metrics.axis != Axis.vertical) return false;
+    if (notification is ScrollUpdateNotification) {
+      final offset = notification.metrics.pixels;
+      final delta = offset - _lastScrollOffset;
+      if (offset <= 8 && !_topBarVisible) {
+        setState(() => _topBarVisible = true);
+      } else if (delta > 4 && offset > 44 && _topBarVisible) {
+        setState(() => _topBarVisible = false);
+      } else if (delta < -4 && !_topBarVisible) {
+        setState(() => _topBarVisible = true);
+      }
+      _lastScrollOffset = offset;
+    }
+    return false;
+  }
+
   Future<void> _openAddSpotSheet({
     required List<SavedWater> waters,
     required (double, double) userPos,
@@ -95,307 +173,251 @@ class _HomePageState extends State<HomePage> {
     final added = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: AppColors.background,
+      backgroundColor: context.chrome.cardBackgroundAlt,
       showDragHandle: false,
       builder: (_) => _AddSpotSheet(api: _api, userPos: userPos),
     );
     if (added == true && mounted) {
+      _appState?.markSavedWatersChanged();
       await refreshData();
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return RefreshIndicator(
-      onRefresh: refreshData,
-      child: FutureBuilder<_HomeData>(
-        future: _future,
-        builder: (context, snapshot) {
-          if (!snapshot.hasData) {
-            return const _HomeLoadingView();
-          }
+    return NotificationListener<ScrollNotification>(
+      onNotification: _handleHomeScroll,
+      child: RefreshIndicator(
+        onRefresh: refreshData,
+        child: FutureBuilder<_HomeData>(
+          future: _future,
+          builder: (context, snapshot) {
+            if (snapshot.hasError) {
+              return _HomeLoadErrorView(onRetry: refreshData);
+            }
+            if (!snapshot.hasData) {
+              return const _HomeLoadingView();
+            }
 
-          final data = snapshot.data!;
-          final sections = <Widget>[
-            _buildHeroHeader(context, AppStateScope.of(context), data.waters),
-            const SizedBox(height: 12),
-            _RecommendedSpotsSection(
-              spots: data.recommended,
-              userPos: data.userPos,
-              onOpenSpot: (spot) {
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => SpotCommunityPage(
-                      spotId: spot.id,
-                      spotName: spot.name ?? 'Miejscówka',
-                      hydroFeatureId: spot.id,
+            final state = AppStateScope.of(context);
+            final data = snapshot.data!;
+            final sections = <Widget>[
+              SizedBox(height: _floatingTopBarHeight + 12),
+              _RecommendedSpotsSection(
+                spots: data.recommended,
+                userPos: data.userPos,
+                onOpenSpot: (spot) {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => SpotCommunityPage(
+                        spotId: spot.id,
+                        spotName: spot.name ?? 'Miejscówka',
+                        hydroFeatureId: spot.id,
+                      ),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 12),
+              _MyWatersSection(
+                state: state,
+                waters: data.waters,
+                forecasts: data.forecasts,
+                onOpenAddSheet: () =>
+                    AppShellActions.openMap?.call(searchMode: true),
+                onRemoveWater: (w) async {
+                  await _api.removeMyWater(nameKey: w.nameKey);
+                  _appState?.markSavedWatersChanged();
+                  if (mounted) await refreshData();
+                },
+                onOpenMapToWater: (w) => AppShellActions.openMap?.call(
+                  waterName: w.name,
+                  lat: w.centroidLat,
+                  lng: w.centroidLng,
+                ),
+                onOpenForecast: (spotId, name) {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          ForecastPage(spotId: spotId, spotName: name),
+                    ),
+                  );
+                },
+              ),
+            ];
+
+            return Stack(
+              children: [
+                Container(
+                  color: context.chrome.pageBackground,
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.all(16),
+                    children: sections
+                        .animate(interval: 60.ms)
+                        .fadeIn(duration: 240.ms, curve: Curves.easeOutCubic)
+                        .slideY(
+                          begin: 0.06,
+                          end: 0,
+                          curve: Curves.easeOutCubic,
+                        ),
+                  ),
+                ),
+                Positioned(
+                  top: 12,
+                  left: 16,
+                  right: 16,
+                  child: IgnorePointer(
+                    ignoring: !_topBarVisible,
+                    child: AnimatedSlide(
+                      duration: const Duration(milliseconds: 260),
+                      curve: Curves.easeOutCubic,
+                      offset: _topBarVisible
+                          ? Offset.zero
+                          : const Offset(0, -1.25),
+                      child: AnimatedOpacity(
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                        opacity: _topBarVisible ? 1 : 0,
+                        child: _HomeFloatingTopBar(state: state),
+                      ),
                     ),
                   ),
-                );
-              },
-            ),
-            const SizedBox(height: 12),
-            _MyWatersSection(
-              state: AppStateScope.of(context),
-              waters: data.waters,
-              forecasts: data.forecasts,
-              onOpenAddSheet: () =>
-                  _openAddSpotSheet(waters: data.waters, userPos: data.userPos),
-              onRemoveWater: (w) async {
-                await _api.removeMyWater(nameKey: w.nameKey);
-                if (mounted) await refreshData();
-              },
-              onOpenMapToWater: (w) => AppShellActions.openMap?.call(
-                waterName: w.name,
-                lat: w.centroidLat,
-                lng: w.centroidLng,
-              ),
-              onOpenForecast: (spotId, name) {
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) =>
-                        ForecastPage(spotId: spotId, spotName: name),
-                  ),
-                );
-              },
-            ),
-          ];
-
-          return Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  const Color(0xFF061A3A).withValues(alpha: 0.45),
-                  AppColors.background,
-                ],
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-              ),
-            ),
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.all(16),
-              children: sections
-                  .animate(interval: 60.ms)
-                  .fadeIn(duration: 240.ms, curve: Curves.easeOutCubic)
-                  .slideY(begin: 0.06, end: 0, curve: Curves.easeOutCubic),
-            ),
-          );
-        },
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
+}
 
-  Widget _buildHeroHeader(
-    BuildContext context,
-    AppState state,
-    List<SavedWater> waters,
-  ) {
-    final xp = state.xp;
-    final level = AppConfig.levelForXp(xp);
-    final current = AppConfig.currentLevel(xp);
-    final next = AppConfig.nextLevel(xp);
-    final nextXp = next?.minXp ?? current.minXp;
-    final progress = AppConfig.progressToNext(xp);
-    final tasks = _taskItems(state, waters);
+class _HomeFloatingTopBar extends StatelessWidget {
+  final AppState state;
 
-    return InkWell(
-      onTap: () => setState(() => _heroExpanded = !_heroExpanded),
-      borderRadius: BorderRadius.circular(20),
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [AppColors.accentBlue, AppColors.primary],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
+  const _HomeFloatingTopBar({required this.state});
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    return Container(
+      height: _HomePageState._floatingTopBarHeight,
+      padding: const EdgeInsets.fromLTRB(16, 10, 10, 10),
+      decoration: BoxDecoration(
+        color: chrome.appBarBackground,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: chrome.appBarBorder),
+        boxShadow: [
+          BoxShadow(
+            color: chrome.favoriteSpotShadow.withValues(alpha: 0.22),
+            blurRadius: 20,
+            offset: const Offset(0, 8),
           ),
-          borderRadius: BorderRadius.circular(20),
+        ],
+      ),
+      child: Row(
+        children: [
+          const Text(
+            'FishTrack',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 20,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 0.2,
+            ),
+          ),
+          const Spacer(),
+          _HomeTopActionButton(
+            icon: LucideIcons.bell,
+            badge: state.unreadNotifications > 0
+                ? (state.unreadNotifications > 99
+                      ? '99+'
+                      : '${state.unreadNotifications}')
+                : null,
+            onTap: () async {
+              await AppShellActions.openNotifications?.call();
+            },
+          ),
+          const SizedBox(width: 8),
+          _HomeTopActionButton(
+            icon: LucideIcons.user,
+            onTap: AppShellActions.openProfile,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HomeTopActionButton extends StatelessWidget {
+  final IconData icon;
+  final VoidCallback? onTap;
+  final String? badge;
+
+  const _HomeTopActionButton({
+    required this.icon,
+    required this.onTap,
+    this.badge,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        width: 42,
+        height: 42,
+        decoration: BoxDecoration(
+          gradient: chrome.primaryGradient,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.25),
-              blurRadius: 18,
-              offset: const Offset(0, 10),
+              color: chrome.favoriteSpotShadow.withValues(alpha: 0.28),
+              blurRadius: 12,
+              offset: const Offset(0, 6),
             ),
           ],
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Stack(
+          clipBehavior: Clip.none,
+          alignment: Alignment.center,
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Image.asset(
-                  'Puchar.png',
-                  width: 46,
-                  height: 46,
-                  fit: BoxFit.contain,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Cześć, ${state.username}',
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Zdobądź punkty',
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.72),
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        '${current.name} • Level $level',
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.72),
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
+            Icon(icon, color: Colors.white, size: 20),
+            if (badge != null)
+              Positioned(
+                top: -4,
+                right: -4,
+                child: Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
+                    horizontal: 5,
+                    vertical: 1.5,
                   ),
                   decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.18),
+                    gradient: chrome.primaryGradient,
                     borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: chrome.appBarBackground,
+                      width: 2,
+                    ),
                   ),
                   child: Text(
-                    '$xp XP',
+                    badge!,
                     style: const TextStyle(
                       color: Colors.white,
+                      fontSize: 9,
                       fontWeight: FontWeight.w800,
-                      fontSize: 12,
                     ),
                   ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                Expanded(
-                  child: _WaveProgressBar(
-                    value: progress,
-                    height: 12,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Text(
-                  '$xp / $nextXp',
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.75),
-                    fontWeight: FontWeight.w700,
-                    fontSize: 12,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Text(
-                  'Zadania i punkty',
-                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                    color: Colors.white.withValues(alpha: 0.88),
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                const Spacer(),
-                Icon(
-                  _heroExpanded
-                      ? Icons.keyboard_arrow_up_rounded
-                      : Icons.keyboard_arrow_down_rounded,
-                  color: Colors.white.withValues(alpha: 0.90),
-                ),
-              ],
-            ),
-            AnimatedSize(
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-              child: !_heroExpanded || tasks.isEmpty
-                  ? const SizedBox.shrink()
-                  : Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Column(
-                        children: [
-                          for (final task in tasks) ...[
-                            _CompactTaskRow(task: task, inHero: true),
-                            const SizedBox(height: 8),
-                          ],
-                        ],
-                      ),
-                    ),
-            ),
+              ),
           ],
         ),
       ),
     );
-  }
-
-  List<_TaskItem> _taskItems(AppState state, List<SavedWater> waters) {
-    final tasks = <_TaskItem>[];
-
-    final posted = state.todayPublicPosts > 0;
-    tasks.add(
-      _TaskItem(
-        title: 'Udostępnij zdjęcie w społeczności',
-        subtitle: posted ? 'Zrobione dziś' : 'Raz dziennie',
-        xp: AppConfig.xpShareCatch,
-        progress: posted ? 1 : 0,
-      ),
-    );
-
-    final bonusProgress =
-        AppConfig.maxSpeciesCountedPerDay == 0
-            ? 0.0
-            : state.dailyBonusSpeciesCount /
-                AppConfig.maxSpeciesCountedPerDay;
-    tasks.add(
-      _TaskItem(
-        title: 'Uzupełnij na co bierze (3 gatunki)',
-        subtitle:
-            '${state.dailyBonusSpeciesCount}/${AppConfig.maxSpeciesCountedPerDay} dziś',
-        xp: AppConfig.xpCatchBonusWithBait,
-        progress: bonusProgress.clamp(0.0, 1.0),
-      ),
-    );
-
-    if (waters.isNotEmpty) {
-      final unrated = waters.firstWhere(
-        (w) => state.getSpotRating(w.spotId) == null,
-        orElse: () => waters.first,
-      );
-      final ratedCount =
-          waters.where((w) => state.getSpotRating(w.spotId) != null).length;
-      final progress =
-          waters.isEmpty ? 0.0 : ratedCount / waters.length.clamp(1, 999);
-      final hasUnrated = state.getSpotRating(unrated.spotId) == null;
-
-      tasks.add(
-        _TaskItem(
-          title: hasUnrated
-              ? 'Oceń miejscówkę i zgarnij XP'
-              : 'Wszystkie miejscówki ocenione',
-          subtitle: hasUnrated ? unrated.name : 'Brawo!',
-          xp: AppConfig.xpSpotRating,
-          progress: hasUnrated ? progress.clamp(0.0, 1.0) : 1,
-        ),
-      );
-    }
-
-    return tasks;
   }
 }
 
@@ -415,6 +437,48 @@ class _HomeLoadingView extends StatelessWidget {
   }
 }
 
+class _HomeLoadErrorView extends StatelessWidget {
+  final Future<void> Function() onRetry;
+
+  const _HomeLoadErrorView({required this.onRetry});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.all(16),
+      children: [
+        const SizedBox(height: 120),
+        AppGradientCard(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            children: [
+              const Icon(LucideIcons.cloudOff, size: 28),
+              const SizedBox(height: 10),
+              Text(
+                'Nie udało się załadować ekranu głównego.',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Sprawdź backend i odśwież.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppColors.textSecondary),
+              ),
+              const SizedBox(height: 14),
+              AppGradientButton(
+                onPressed: onRetry,
+                child: const Text('Odśwież'),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _HomeData {
   final List<SavedWater> waters;
   final Map<String, ForecastData> forecasts;
@@ -426,254 +490,6 @@ class _HomeData {
     required this.forecasts,
     required this.recommended,
     required this.userPos,
-  });
-}
-
-class _WaveProgressBar extends StatefulWidget {
-  final double value;
-  final double height;
-
-  const _WaveProgressBar({required this.value, this.height = 10});
-
-  @override
-  State<_WaveProgressBar> createState() => _WaveProgressBarState();
-}
-
-class _WaveProgressBarState extends State<_WaveProgressBar>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1600),
-  )..repeat();
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final value = widget.value.clamp(0.0, 1.0);
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(999),
-      child: SizedBox(
-        height: widget.height,
-        child: AnimatedBuilder(
-          animation: _controller,
-          builder: (context, _) {
-            return CustomPaint(
-              painter: _WavePainter(
-                progress: value,
-                phase: _controller.value * 2 * 3.14159,
-                baseColor: Colors.white.withValues(alpha: 0.24),
-                fillColor: Colors.white.withValues(alpha: 0.92),
-              ),
-            );
-          },
-        ),
-      ),
-    );
-  }
-}
-
-class _WavePainter extends CustomPainter {
-  final double progress;
-  final double phase;
-  final Color baseColor;
-  final Color fillColor;
-
-  _WavePainter({
-    required this.progress,
-    required this.phase,
-    required this.baseColor,
-    required this.fillColor,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final basePaint = Paint()..color = baseColor;
-    canvas.drawRect(Offset.zero & size, basePaint);
-
-    final width = size.width * progress;
-    if (width <= 0) return;
-
-    final fillPaint = Paint()..color = fillColor;
-    canvas.drawRect(Rect.fromLTWH(0, 0, width, size.height), fillPaint);
-
-    // Subtle animated “wave” only at the end-cap (so the bar doesn’t look cut off).
-    final capWidth = math.min(18.0, width);
-    final capStart = math.max(0.0, width - capWidth);
-    final amplitude = size.height * 0.22;
-    final capPhase = math.sin(phase) * amplitude;
-
-    final capPath = Path()
-      ..moveTo(capStart, size.height)
-      ..quadraticBezierTo(
-        capStart + capWidth * 0.4,
-        size.height * 0.6 + capPhase,
-        width,
-        size.height * 0.5,
-      )
-      ..quadraticBezierTo(
-        capStart + capWidth * 0.4,
-        size.height * 0.4 - capPhase,
-        capStart,
-        0,
-      )
-      ..lineTo(width, 0)
-      ..lineTo(width, size.height)
-      ..close();
-
-    final capPaint = Paint()
-      ..color = AppColors.primary.withValues(alpha: 0.35);
-    canvas.drawPath(capPath, capPaint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _WavePainter oldDelegate) {
-    return oldDelegate.progress != progress || oldDelegate.phase != phase;
-  }
-}
-
-class _CompactTaskRow extends StatelessWidget {
-  final _TaskItem task;
-  final bool inHero;
-
-  const _CompactTaskRow({required this.task, this.inHero = false});
-
-  @override
-  Widget build(BuildContext context) {
-    final progress = task.progress.clamp(0.0, 1.0);
-    final done = progress >= 1.0;
-
-    final bg = inHero
-        ? Colors.black.withValues(alpha: 0.16)
-        : AppColors.surface3;
-    final border = inHero
-        ? Colors.white.withValues(alpha: 0.14)
-        : AppColors.surface4.withValues(alpha: 0.6);
-    final pillBg = inHero
-        ? Colors.white.withValues(alpha: 0.16)
-        : AppColors.primary.withValues(alpha: 0.20);
-    final pillBorder = inHero
-        ? Colors.white.withValues(alpha: 0.14)
-        : AppColors.primary.withValues(alpha: 0.55);
-    final barBg = inHero
-        ? Colors.white.withValues(alpha: 0.18)
-        : Colors.white.withValues(alpha: 0.14);
-    final barFg = inHero ? Colors.white : AppColors.primary;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: border),
-      ),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 20,
-                height: 20,
-                decoration: BoxDecoration(
-                  color: done
-                      ? (inHero
-                          ? Colors.white.withValues(alpha: 0.22)
-                          : AppColors.primary.withValues(alpha: 0.18))
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: done
-                        ? Colors.transparent
-                        : (inHero
-                            ? Colors.white.withValues(alpha: 0.34)
-                            : AppColors.primary.withValues(alpha: 0.55)),
-                  ),
-                ),
-                child: done
-                    ? const Icon(Icons.check, size: 13, color: Colors.white)
-                    : null,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      task.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 11,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      task.subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.74),
-                        fontSize: 10,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 10),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                decoration: BoxDecoration(
-                  color: pillBg,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: pillBorder,
-                  ),
-                ),
-                child: Text(
-                  '+${task.xp} XP',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w900,
-                    fontSize: 10,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: LinearProgressIndicator(
-              value: progress,
-              minHeight: 2.6,
-              backgroundColor: barBg,
-              color: barFg,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _TaskItem {
-  final String title;
-  final String subtitle;
-  final int xp;
-  final double progress;
-
-  const _TaskItem({
-    required this.title,
-    required this.subtitle,
-    required this.xp,
-    required this.progress,
   });
 }
 
@@ -837,30 +653,12 @@ class _MyWatersSection extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         if (waters.isEmpty)
+          Column(children: [_AddSpotCard(onTap: onOpenAddSheet)])
+        else
           Column(
             children: [
               _AddSpotCard(onTap: onOpenAddSheet),
               const SizedBox(height: 10),
-              Text(
-                'Dodaj miejscówkę',
-                style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                  color: Colors.white.withValues(alpha: 0.82),
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                'Prognoza, społeczność i statystyki',
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  color: AppColors.textSecondary,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          )
-        else
-          Column(
-            children: [
               for (final w in waters)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 10),
@@ -933,14 +731,8 @@ class _MyWatersSection extends StatelessWidget {
                               ),
                             ),
                           ),
-                          onOpenStats: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => SpotDetailsPage(water: w),
-                            ),
-                          ),
                         ),
                 ),
-              _AddSpotCard(onTap: onOpenAddSheet),
             ],
           ),
       ],
@@ -955,31 +747,74 @@ class _AddSpotCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(999),
-          child: Container(
-            width: 68,
-            height: 68,
-            decoration: BoxDecoration(
-              color: AppColors.primary,
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.25),
-                  blurRadius: 18,
-                  offset: const Offset(0, 10),
+    final chrome = context.chrome;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(24),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: chrome.cardBackgroundAlt.withValues(alpha: 0.72),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: chrome.cardBorder),
+            boxShadow: [
+              BoxShadow(
+                color: chrome.favoriteSpotShadow.withValues(alpha: 0.18),
+                blurRadius: 16,
+                offset: const Offset(0, 8),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  gradient: chrome.primaryGradient,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.20),
+                  ),
                 ),
-              ],
-            ),
-            child: Icon(
-              Icons.add,
-              color: Colors.white,
-              size: 30,
-            ),
+                child: const Icon(
+                  LucideIcons.plus,
+                  color: Colors.white,
+                  size: 19,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Dodaj miejscówkę',
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Wyszukaj ją od razu na mapie',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: AppColors.textSecondary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                LucideIcons.chevronRight,
+                color: Colors.white.withValues(alpha: 0.76),
+                size: 18,
+              ),
+            ],
           ),
         ),
       ),
@@ -1059,18 +894,19 @@ class _AddSpotSheetState extends State<_AddSpotSheet> {
   }
 
   (Color bg, Color fg, IconData icon) _typeStyle(String featureType) {
+    final chrome = context.chrome;
     final t = featureType.toLowerCase();
     if (t.contains('rzeka')) {
       return (
         const Color(0xFF00C2A8).withValues(alpha: 0.16),
         const Color(0xFF00C2A8),
-        Icons.water_rounded,
+        LucideIcons.waves,
       );
     }
     return (
-      AppColors.primary.withValues(alpha: 0.16),
-      AppColors.primary,
-      Icons.waves_rounded,
+      chrome.primaryAccent.withValues(alpha: 0.16),
+      chrome.primaryAccent,
+      LucideIcons.waves,
     );
   }
 
@@ -1106,258 +942,316 @@ class _AddSpotSheetState extends State<_AddSpotSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     final sheetHeight = MediaQuery.sizeOf(context).height * 0.86;
     return SafeArea(
       top: false,
       child: SizedBox(
         height: sheetHeight,
-        child: Padding(
-          padding: EdgeInsets.only(
-            left: 16,
-            right: 16,
-            top: 12,
-            bottom: 16 + MediaQuery.of(context).viewInsets.bottom,
+        child: Container(
+          decoration: BoxDecoration(
+            color: chrome.cardBackgroundAlt,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+            border: Border.all(color: chrome.cardBorder),
           ),
-          child: Column(
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Dodaj łowisko',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w900,
+          child: Padding(
+            padding: EdgeInsets.only(
+              left: 16,
+              right: 16,
+              top: 12,
+              bottom: 16 + MediaQuery.of(context).viewInsets.bottom,
+            ),
+            child: Column(
+              children: [
+                Container(
+                  width: 44,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Dodaj łowisko',
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w900,
+                            ),
                       ),
                     ),
-                  ),
-                  IconButton(
-                    tooltip: 'Zamknij',
-                    onPressed: () => Navigator.of(context).pop(false),
-                    icon: Container(
-                      width: 34,
-                      height: 34,
-                      decoration: BoxDecoration(
-                        color: AppColors.surface2,
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.10),
+                    IconButton(
+                      tooltip: 'Zamknij',
+                      onPressed: () => Navigator.of(context).pop(false),
+                      icon: Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: chrome.cardBackground,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: chrome.cardBorder),
+                        ),
+                        child: const Icon(
+                          LucideIcons.x,
+                          color: Colors.white,
+                          size: 18,
                         ),
                       ),
-                      child: const Icon(Icons.close, color: Colors.white),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              AppSegmentedControl<int>(
-                value: _tab,
-                onChanged: (v) => setState(() => _tab = v),
-                segments: const [
-                  AppSegment(value: 0, label: 'Z bazy'),
-                  AppSegment(value: 1, label: 'Poza bazą'),
-                ],
-              ),
-              const SizedBox(height: 12),
-              if (_tab == 0) ...[
-                TextField(
-                  controller: _search,
-                  onChanged: (_) => _searchNames(),
-                  decoration: InputDecoration(
-                    hintText: 'Szukaj łowiska (np. Jezioro…)',
-                    prefixIcon: const Icon(Icons.search),
-                    filled: true,
-                    fillColor: AppColors.surface2,
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide(
-                        color: Colors.white.withValues(alpha: 0.08),
-                      ),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide(
-                        color: AppColors.primary.withValues(alpha: 0.65),
-                      ),
-                    ),
-                  ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                AppSegmentedControl<int>(
+                  value: _tab,
+                  onChanged: (v) => setState(() => _tab = v),
+                  segments: const [
+                    AppSegment(value: 0, label: 'Z bazy'),
+                    AppSegment(value: 1, label: 'Poza bazą'),
+                  ],
                 ),
                 const SizedBox(height: 12),
-                Expanded(
-                  child: _loading
-                      ? const Center(child: CircularProgressIndicator())
-                      : _error != null
-                      ? Center(
-                          child: Text(
-                            _error!,
-                            style: const TextStyle(
-                              color: AppColors.textSecondary,
-                              fontWeight: FontWeight.w700,
+                if (_tab == 0) ...[
+                  TextField(
+                    controller: _search,
+                    onChanged: (_) => _searchNames(),
+                    decoration: InputDecoration(
+                      hintText: 'Szukaj łowiska (np. Jezioro…)',
+                      prefixIcon: const Icon(LucideIcons.search),
+                      filled: true,
+                      fillColor: chrome.cardBackground,
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: BorderSide(color: chrome.cardBorder),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: BorderSide(
+                          color: chrome.primaryAccent.withValues(alpha: 0.8),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Expanded(
+                    child: _loading
+                        ? const Center(child: CircularProgressIndicator())
+                        : _error != null
+                        ? Center(
+                            child: Text(
+                              _error!,
+                              style: TextStyle(
+                                color: chrome.mutedText,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
-                          ),
-                        )
-                      : _results.isEmpty
-                      ? const Center(
-                          child: Text(
-                            'Brak wyników.',
-                            style: TextStyle(
-                              color: AppColors.textSecondary,
-                              fontWeight: FontWeight.w700,
+                          )
+                        : _results.isEmpty
+                        ? Center(
+                            child: Text(
+                              'Brak wyników.',
+                              style: TextStyle(
+                                color: chrome.mutedText,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
-                          ),
-                        )
-                      : ListView.separated(
-                          itemCount: _results.length,
-                          separatorBuilder: (_, __) => const SizedBox(height: 10),
-                          itemBuilder: (context, i) {
-                            final item = _results[i];
-                            final style = _typeStyle(item.featureType);
-                            return Material(
-                              color: AppColors.surface2,
-                              borderRadius: BorderRadius.circular(16),
-                              child: InkWell(
+                          )
+                        : ListView.separated(
+                            itemCount: _results.length,
+                            separatorBuilder: (_, __) =>
+                                const SizedBox(height: 10),
+                            itemBuilder: (context, i) {
+                              final item = _results[i];
+                              final style = _typeStyle(item.featureType);
+                              return Material(
+                                color: chrome.cardBackground,
                                 borderRadius: BorderRadius.circular(16),
-                                onTap: () => _addFromDb(item),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(12),
-                                  child: Row(
-                                    children: [
-                                      Container(
-                                        width: 44,
-                                        height: 44,
-                                        decoration: BoxDecoration(
-                                          color: style.$1,
-                                          borderRadius: BorderRadius.circular(14),
-                                          border: Border.all(
-                                            color: style.$2.withValues(alpha: 0.30),
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(16),
+                                  onTap: () => _addFromDb(item),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(12),
+                                    child: Row(
+                                      children: [
+                                        Container(
+                                          width: 44,
+                                          height: 44,
+                                          decoration: BoxDecoration(
+                                            color: style.$1,
+                                            borderRadius: BorderRadius.circular(
+                                              14,
+                                            ),
+                                            border: Border.all(
+                                              color: style.$2.withValues(
+                                                alpha: 0.30,
+                                              ),
+                                            ),
+                                          ),
+                                          child: Icon(
+                                            style.$3,
+                                            color: style.$2,
+                                            size: 22,
                                           ),
                                         ),
-                                        child: Icon(
-                                          style.$3,
-                                          color: style.$2,
-                                          size: 22,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              item.name,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                color: Colors.white,
-                                                fontWeight: FontWeight.w900,
-                                              ),
-                                            ),
-                                            const SizedBox(height: 2),
-                                            Text(
-                                              '${item.featureType.toUpperCase()}  •  ${_distanceLabel(item)}',
-                                              style: TextStyle(
-                                                color: Colors.white.withValues(
-                                                  alpha: 0.70,
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                item.name,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontWeight: FontWeight.w900,
                                                 ),
-                                                fontWeight: FontWeight.w700,
-                                                fontSize: 12,
                                               ),
-                                            ),
-                                          ],
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                '${item.featureType.toUpperCase()}  •  ${_distanceLabel(item)}',
+                                                style: TextStyle(
+                                                  color: chrome.mutedText,
+                                                  fontWeight: FontWeight.w700,
+                                                  fontSize: 12,
+                                                ),
+                                              ),
+                                              if (item.count > 1) ...[
+                                                const SizedBox(height: 4),
+                                                Container(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 8,
+                                                        vertical: 4,
+                                                      ),
+                                                  decoration: BoxDecoration(
+                                                    color: chrome.primaryAccent
+                                                        .withValues(
+                                                          alpha: 0.14,
+                                                        ),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          999,
+                                                        ),
+                                                    border: Border.all(
+                                                      color: chrome
+                                                          .primaryAccent
+                                                          .withValues(
+                                                            alpha: 0.24,
+                                                          ),
+                                                    ),
+                                                  ),
+                                                  child: Text(
+                                                    '${item.count} odcinków pod tą nazwą',
+                                                    style: TextStyle(
+                                                      color: chrome
+                                                          .primaryAccentStrong,
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                      fontSize: 11,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
                                         ),
-                                      ),
-                                      const SizedBox(width: 10),
-                                      _AddRowButton(
-                                        onPressed: () => _addFromDb(item),
-                                        label: 'Dodaj',
-                                      ),
-                                    ],
+                                        const SizedBox(width: 10),
+                                        _AddRowButton(
+                                          onPressed: () => _addFromDb(item),
+                                          label: 'Dodaj',
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
-                              ),
-                            );
-                          },
+                              );
+                            },
+                          ),
+                  ),
+                ] else ...[
+                  Expanded(
+                    child: ListView(
+                      padding: EdgeInsets.zero,
+                      children: [
+                        TextField(
+                          controller: _name,
+                          decoration: const InputDecoration(
+                            hintText: 'Nazwa miejscówki',
+                          ),
                         ),
-                ),
-              ] else ...[
-                Expanded(
-                  child: ListView(
-                    padding: EdgeInsets.zero,
-                    children: [
-                      TextField(
-                        controller: _name,
-                        decoration: const InputDecoration(
-                          hintText: 'Nazwa miejscówki',
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _address,
+                          decoration: const InputDecoration(
+                            hintText: 'Adres/opis (opcjonalnie)',
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: _address,
-                        decoration: const InputDecoration(
-                          hintText: 'Adres/opis (opcjonalnie)',
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _lat,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                    signed: true,
-                                    decimal: true,
-                                  ),
-                              decoration: const InputDecoration(
-                                hintText: 'Szerokość (lat)',
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _lat,
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                      signed: true,
+                                      decimal: true,
+                                    ),
+                                decoration: const InputDecoration(
+                                  hintText: 'Szerokość (lat)',
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: TextField(
-                              controller: _lng,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                    signed: true,
-                                    decimal: true,
-                                  ),
-                              decoration: const InputDecoration(
-                                hintText: 'Długość (lng)',
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: TextField(
+                                controller: _lng,
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                      signed: true,
+                                      decimal: true,
+                                    ),
+                                decoration: const InputDecoration(
+                                  hintText: 'Długość (lng)',
+                                ),
                               ),
                             ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'Miejscówki spoza bazy są prywatne i nie mają statystyk społeczności.',
-                        style: TextStyle(
-                          color: AppColors.textSecondary,
-                          fontWeight: FontWeight.w700,
+                          ],
                         ),
-                      ),
-                      const SizedBox(height: 12),
-                      AppGradientButton(
-                        onPressed: _addCustom,
-                        child: const Text('Dodaj prywatną'),
-                      ),
-                    ],
+                        const SizedBox(height: 12),
+                        Text(
+                          'Miejscówki spoza bazy są prywatne i nie mają statystyk społeczności.',
+                          style: TextStyle(
+                            color: chrome.mutedText,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        AppGradientButton(
+                          onPressed: _addCustom,
+                          child: const Text('Dodaj prywatną'),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
-              if (_error != null && !_loading && _tab == 1) ...[
-                const SizedBox(height: 10),
-                Text(
-                  _error!,
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
-                    fontWeight: FontWeight.w700,
+                ],
+                if (_error != null && !_loading && _tab == 1) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    _error!,
+                    style: TextStyle(
+                      color: chrome.mutedText,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
-                ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -1373,6 +1267,7 @@ class _AddRowButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -1381,9 +1276,16 @@ class _AddRowButton extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           decoration: BoxDecoration(
-            color: AppColors.surface,
+            gradient: chrome.primaryGradient,
             borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: AppColors.primary.withValues(alpha: 0.55)),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+            boxShadow: [
+              BoxShadow(
+                color: chrome.favoriteSpotShadow.withValues(alpha: 0.34),
+                blurRadius: 12,
+                offset: const Offset(0, 6),
+              ),
+            ],
           ),
           child: Text(
             label,

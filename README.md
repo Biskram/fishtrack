@@ -4,7 +4,7 @@ Flutter + Node/Express + Prisma + Postgres (Docker).
 
 ## Uruchomienie
 1. Baza: `docker compose up -d`
-2. Backend: `cd backend && npm install && npm run prisma:migrate && npm run dev` (domyślnie `http://localhost:3001`)
+2. Backend: `cd backend && npm install && npm run prisma:migrate && npm run dev` (domyślnie \\\\\\\\\\\\\\\\\\\\\\\`http://localhost:3001`)
 3. Front: `flutter pub get` i `flutter run --dart-define=API_BASE_URL=http://10.0.2.2:3001` (Android) lub `http://localhost:3001` (iOS/macOS).
 
 ## Uruchomienie na telefonie (lokalnie)

@@ -122,40 +122,171 @@ class _SpotForecastSectionState extends State<SpotForecastSection>
           rainMm: 0,
           pressure: widget.data.weatherNow.pressureHpa.toDouble(),
           humidity: widget.data.weatherNow.humidity.toDouble(),
-          activity: widget.data.dayScore.toDouble(),
+          activity: _activityScore(
+            temp: widget.data.weatherNow.tempC.toDouble(),
+            wind: widget.data.weatherNow.windKmh,
+            pressure: widget.data.weatherNow.pressureHpa.toDouble(),
+            humidity: widget.data.weatherNow.humidity.toDouble(),
+            rainProb: widget.data.weatherNow.rainProb.toDouble(),
+            rainMm: 0,
+            hour: i.toDouble(),
+          ).toDouble(),
           windDirDeg: widget.data.weatherNow.windDirDeg.toDouble(),
         ),
       );
     }
-    final base = hours.map((h) {
-      final hour = _parseHour(h.hour);
-      return _HourPoint(
-        hour: hour,
-        temp: h.tempC,
-        wind: h.windKmh,
-        rain: h.rainProb.toDouble(),
-        rainMm: h.rainMm,
-        pressure: h.pressureHpa.toDouble(),
-        humidity: h.humidity.toDouble(),
-        activity: h.score.toDouble(),
-        windDirDeg: h.windDirDeg.toDouble(),
-      );
-    }).toList(growable: true);
+    final base = hours
+        .map((h) {
+          final hour = _parseHour(h.hour);
+          return _HourPoint(
+            hour: hour,
+            temp: h.tempC,
+            wind: h.windKmh,
+            rain: h.rainProb.toDouble(),
+            rainMm: h.rainMm,
+            pressure: h.pressureHpa.toDouble(),
+            humidity: h.humidity.toDouble(),
+            activity: _activityScore(
+              temp: h.tempC,
+              wind: h.windKmh,
+              pressure: h.pressureHpa.toDouble(),
+              humidity: h.humidity.toDouble(),
+              rainProb: h.rainProb.toDouble(),
+              rainMm: h.rainMm,
+              hour: hour,
+            ).toDouble(),
+            windDirDeg: h.windDirDeg.toDouble(),
+          );
+        })
+        .toList(growable: true);
     if (base.length < 25 && base.isNotEmpty) {
       final last = base.last;
-      base.add(_HourPoint(
-        hour: 24.0,
-        temp: last.temp,
-        wind: last.wind,
-        rain: last.rain,
-        rainMm: last.rainMm,
-        pressure: last.pressure,
-        humidity: last.humidity,
-        activity: last.activity,
-        windDirDeg: last.windDirDeg,
-      ));
+      base.add(
+        _HourPoint(
+          hour: 24.0,
+          temp: last.temp,
+          wind: last.wind,
+          rain: last.rain,
+          rainMm: last.rainMm,
+          pressure: last.pressure,
+          humidity: last.humidity,
+          activity: last.activity,
+          windDirDeg: last.windDirDeg,
+        ),
+      );
     }
     return base;
+  }
+
+  int _activityScore({
+    required double temp,
+    required double wind,
+    required double pressure,
+    required double humidity,
+    required double rainProb,
+    required double rainMm,
+    required double hour,
+  }) {
+    final dawn = _parseHour(widget.data.sun.dawn);
+    final dusk = _parseHour(widget.data.sun.dusk);
+    final timeScore = math.max(
+      _normalizedRangeScore(hour, dawn, dawn + 2),
+      _normalizedRangeScore(hour, dusk - 2, dusk),
+    );
+    final timeOfDayScore = timeScore > 0
+        ? timeScore
+        : hour >= 10 && hour <= 16
+        ? 0.18
+        : hour >= 7 && hour <= 21
+        ? 0.42
+        : 0.10;
+    final tempScore = _normalizedRangeScore(temp, 12, 22);
+    final pressureScore = _normalizedRangeScore(pressure, 1008, 1018);
+    final windScore = _normalizedRangeScore(wind, 1.2, 5.5);
+    final humidityScore = _normalizedRangeScore(humidity, 55, 88);
+    final lightRainBonus = rainMm > 0 && rainMm <= 1.8 ? 0.04 : 0.0;
+    final rainPenalty = rainMm > 4 || rainProb > 75 ? 0.28 : 0.0;
+
+    final weatherScore =
+        tempScore * 0.28 +
+        pressureScore * 0.30 +
+        windScore * 0.12 +
+        humidityScore * 0.06 +
+        timeOfDayScore * 0.24;
+    final weakFactorPenalty =
+        [tempScore, pressureScore].where((s) => s < 0.35).length * 0.13 +
+        (windScore < 0.25 ? 0.04 : 0.0);
+    final raw = weatherScore + lightRainBonus - rainPenalty - weakFactorPenalty;
+    return (8 + raw.clamp(0.0, 1.0) * 88).round().clamp(6, 96);
+  }
+
+  double _normalizedRangeScore(double value, double min, double max) {
+    if (min > max) return _normalizedRangeScore(value, max, min);
+    if (value >= min && value <= max) return 1.0;
+    final edge = value < min ? min : max;
+    final spread = math.max(1.0, (max - min) * 0.75);
+    return (1.0 - ((value - edge).abs() / spread)).clamp(0.0, 1.0);
+  }
+
+  List<_ActivityFactor> _activityFactors(_HourPoint p) {
+    final dawn = _parseHour(widget.data.sun.dawn);
+    final dusk = _parseHour(widget.data.sun.dusk);
+    final timeScore = math.max(
+      _normalizedRangeScore(p.hour, dawn, dawn + 2),
+      _normalizedRangeScore(p.hour, dusk - 2, dusk),
+    );
+    final timeOfDayScore = timeScore > 0
+        ? timeScore
+        : p.hour >= 10 && p.hour <= 16
+        ? 0.18
+        : p.hour >= 7 && p.hour <= 21
+        ? 0.42
+        : 0.10;
+    final tempScore = _normalizedRangeScore(p.temp, 12, 22);
+    final windScore = _normalizedRangeScore(p.wind, 1.2, 5.5);
+    final pressureScore = _normalizedRangeScore(p.pressure, 1008, 1018);
+    final rainScore = p.rainMm > 4 || p.rain > 75
+        ? 0.18
+        : p.rainMm > 0 && p.rainMm <= 1.8
+        ? 0.82
+        : 0.62;
+
+    return [
+      _ActivityFactor(
+        label: 'Pora',
+        value: _timeOfDayLabel(p.hour),
+        score: timeOfDayScore,
+      ),
+      _ActivityFactor(
+        label: 'Temp.',
+        value: '${p.temp.round()}°',
+        score: tempScore,
+      ),
+      _ActivityFactor(
+        label: 'Wiatr',
+        value: '${p.wind.toStringAsFixed(1)} m/s',
+        score: windScore,
+      ),
+      _ActivityFactor(
+        label: 'Ciśn.',
+        value: '${p.pressure.round()} hPa',
+        score: pressureScore,
+      ),
+      _ActivityFactor(
+        label: 'Opad',
+        value: p.rainMm > 0
+            ? '${p.rainMm.toStringAsFixed(1)} mm'
+            : '${p.rain.round()}%',
+        score: rainScore,
+      ),
+    ];
+  }
+
+  String _timeOfDayLabel(double hour) {
+    if (hour >= 5 && hour < 10) return 'rano';
+    if (hour >= 10 && hour < 17) return 'dzień';
+    if (hour >= 17 && hour < 22) return 'wieczór';
+    return 'noc';
   }
 
   int? get _nowIndex {
@@ -191,9 +322,7 @@ class _SpotForecastSectionState extends State<SpotForecastSection>
     final pressureSeries = _points.map((p) => p.pressure).toList();
 
     final fishSeries = fishSelected
-        ? _points
-            .map((p) => _fishScore(fish, p))
-            .toList(growable: false)
+        ? _points.map((p) => _fishScore(fish, p)).toList(growable: false)
         : null;
     final tempInfluenceSeries = fishUnlocked
         ? _points.map((p) => _tempInfluence(fish, p)).toList(growable: false)
@@ -206,190 +335,197 @@ class _SpotForecastSectionState extends State<SpotForecastSection>
         : null;
     final pressureInfluenceSeries = fishUnlocked
         ? _points
-            .map((p) => _pressureInfluence(fish, p))
-            .toList(growable: false)
+              .map((p) => _pressureInfluence(fish, p))
+              .toList(growable: false)
         : null;
     final astroInfluenceSeries = fishUnlocked
         ? _points
-            .map((p) => _astroInfluence(fish, p.hour))
-            .toList(growable: false)
+              .map((p) => _astroInfluence(fish, p.hour))
+              .toList(growable: false)
         : null;
 
     final tempInfluence = fishUnlocked ? _tempInfluence(fish, current) : null;
     final windInfluence = fishUnlocked ? _windInfluence(fish, current) : null;
     final rainInfluence = fishUnlocked ? _rainInfluence(fish, current) : null;
-    final pressureInfluence =
-        fishUnlocked ? _pressureInfluence(fish, current) : null;
-    final astroInfluence =
-        fishUnlocked ? _astroInfluence(fish, _selectedIndex.toDouble()) : null;
+    final pressureInfluence = fishUnlocked
+        ? _pressureInfluence(fish, current)
+        : null;
+    final astroInfluence = fishUnlocked
+        ? _astroInfluence(fish, _selectedIndex.toDouble())
+        : null;
 
     final nowIndex = _nowIndex;
     final days = _buildDays();
 
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onHorizontalDragUpdate: (details) {
-        final width = MediaQuery.of(context).size.width;
-        _updateSelection(details.localPosition.dx, width);
-      },
-      onTapUp: (details) {
-        final width = MediaQuery.of(context).size.width;
-        _updateSelection(details.localPosition.dx, width);
-      },
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _HeaderCard(
-            timeLabel: timeLabel,
-            dayLabel: dayLabel,
-            tempC: current.temp.round(),
-            condition: conditionLabel,
-            humidity: current.humidity.round(),
-            pressure: current.pressure.round(),
-            icon: _conditionIcon(conditionLabel, _selectedIndex),
-          ),
-          const SizedBox(height: 12),
-          _DaySelector(
-            days: days,
-            selectedIndex: widget.selectedDayIndex,
-            onTap: widget.onDayChanged,
-          ),
-          const SizedBox(height: 12),
-          _FishSelector(
-            selectedId: _selectedFishId,
-            onSelect: _selectFish,
-          ),
-          const SizedBox(height: 12),
-          AnimatedBuilder(
-            animation: _chartAnim,
-            builder: (context, _) => _ActivityCard(
-              series: activitySeries,
-              fishSeries: fishUnlocked ? fishSeries : null,
-              selectedIndex: _selectedIndex,
-              nowIndex: nowIndex,
-              fishSelected: fishSelected,
-              fishUnlocked: fishUnlocked,
-              fishLabel: fish?.label,
-              fishColor: primary,
-              score: current.activity.round(),
-              fishScore:
-                  fishSelected ? _fishScore(fish, current).round() : null,
-              onUnlock: _unlockFish,
-              progress: _chartAnim.value,
-            ),
-          ),
-          if (fishUnlocked) ...[
-            const SizedBox(height: 12),
-            _StrategyCard(
-              fishLabel: fish.label,
-              fishColor: fish.color,
-              text: fish.description,
-            ),
-          ],
-          const SizedBox(height: 12),
-          AnimatedBuilder(
-            animation: _chartAnim,
-            builder: (context, _) => _MetricCard(
-              title: 'Temperatura',
-              value: '${current.temp.round()}°C',
-              icon: Icons.thermostat,
-              accent: _accentAmber,
-              series: tempSeries,
-              overlaySeries: tempInfluenceSeries,
-              selectedIndex: _selectedIndex,
-              nowIndex: nowIndex,
-              fishInfluence: tempInfluence,
-              fishColor: primary,
-              fishSelected: fishUnlocked,
-              footer: fishUnlocked ? fish.advice['temp'] : null,
-              progress: _chartAnim.value,
-            ),
-          ),
-          const SizedBox(height: 12),
-          AnimatedBuilder(
-            animation: _chartAnim,
-            builder: (context, _) => _MetricCard(
-              title: 'Wiatr',
-              value: '${current.wind.round()} m/s',
-              icon: Icons.air,
-              accent: AppColors.accentBlue,
-              series: windSeries,
-              overlaySeries: windInfluenceSeries,
-              selectedIndex: _selectedIndex,
-              nowIndex: nowIndex,
-              fishInfluence: windInfluence,
-              fishColor: primary,
-              fishSelected: fishUnlocked,
-              extra: _windDirectionPill(current.windDirDeg),
-              footer: fishUnlocked ? fish.advice['wind'] : null,
-              progress: _chartAnim.value,
-            ),
-          ),
-          const SizedBox(height: 12),
-          AnimatedBuilder(
-            animation: _chartAnim,
-            builder: (context, _) => _MetricCard(
-              title: 'Opady',
-              value: '${current.rain.round()}%',
-              icon: Icons.water_drop,
-              accent: AppColors.primary,
-              series: rainSeries,
-              overlaySeries: rainInfluenceSeries,
-              selectedIndex: _selectedIndex,
-              nowIndex: nowIndex,
-              fishInfluence: rainInfluence,
-              fishColor: primary,
-              fishSelected: fishUnlocked,
-              extra: Text(
-                '${current.rainMm.toStringAsFixed(1)} mm',
-                style: const TextStyle(
-                  color: Colors.white70,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final gestureWidth = constraints.maxWidth;
+        return GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onHorizontalDragUpdate: (details) {
+            _updateSelection(details.localPosition.dx, gestureWidth);
+          },
+          onTapUp: (details) {
+            _updateSelection(details.localPosition.dx, gestureWidth);
+          },
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _HeaderCard(
+                timeLabel: timeLabel,
+                dayLabel: dayLabel,
+                tempC: current.temp.round(),
+                condition: conditionLabel,
+                humidity: current.humidity.round(),
+                pressure: current.pressure.round(),
+                icon: _conditionIcon(conditionLabel, _selectedIndex),
+              ),
+              const SizedBox(height: 12),
+              _DaySelector(
+                days: days,
+                selectedIndex: widget.selectedDayIndex,
+                onTap: widget.onDayChanged,
+              ),
+              const SizedBox(height: 12),
+              _FishSelector(selectedId: _selectedFishId, onSelect: _selectFish),
+              const SizedBox(height: 12),
+              AnimatedBuilder(
+                animation: _chartAnim,
+                builder: (context, _) => _ActivityCard(
+                  series: activitySeries,
+                  fishSeries: fishUnlocked ? fishSeries : null,
+                  selectedIndex: _selectedIndex,
+                  nowIndex: nowIndex,
+                  fishSelected: fishSelected,
+                  fishUnlocked: fishUnlocked,
+                  fishLabel: fish?.label,
+                  fishColor: primary,
+                  score: current.activity.round(),
+                  fishScore: fishSelected
+                      ? _fishScore(fish, current).round()
+                      : null,
+                  factors: _activityFactors(current),
+                  onUnlock: _unlockFish,
+                  progress: _chartAnim.value,
                 ),
               ),
-              footer: fishUnlocked ? fish.advice['rain'] : null,
-              progress: _chartAnim.value,
-            ),
+              if (fishUnlocked) ...[
+                const SizedBox(height: 12),
+                _StrategyCard(
+                  fishLabel: fish.label,
+                  fishColor: fish.color,
+                  text: fish.description,
+                ),
+              ],
+              const SizedBox(height: 12),
+              AnimatedBuilder(
+                animation: _chartAnim,
+                builder: (context, _) => _MetricCard(
+                  title: 'Temperatura',
+                  value: '${current.temp.round()}°C',
+                  icon: Icons.thermostat,
+                  accent: _accentAmber,
+                  series: tempSeries,
+                  overlaySeries: tempInfluenceSeries,
+                  selectedIndex: _selectedIndex,
+                  nowIndex: nowIndex,
+                  fishInfluence: tempInfluence,
+                  fishColor: primary,
+                  fishSelected: fishUnlocked,
+                  footer: fishUnlocked ? fish.advice['temp'] : null,
+                  progress: _chartAnim.value,
+                ),
+              ),
+              const SizedBox(height: 12),
+              AnimatedBuilder(
+                animation: _chartAnim,
+                builder: (context, _) => _MetricCard(
+                  title: 'Wiatr',
+                  value: '${current.wind.round()} m/s',
+                  icon: Icons.air,
+                  accent: AppColors.accentBlue,
+                  series: windSeries,
+                  overlaySeries: windInfluenceSeries,
+                  selectedIndex: _selectedIndex,
+                  nowIndex: nowIndex,
+                  fishInfluence: windInfluence,
+                  fishColor: primary,
+                  fishSelected: fishUnlocked,
+                  extra: _windDirectionPill(current.windDirDeg),
+                  footer: fishUnlocked ? fish.advice['wind'] : null,
+                  progress: _chartAnim.value,
+                ),
+              ),
+              const SizedBox(height: 12),
+              AnimatedBuilder(
+                animation: _chartAnim,
+                builder: (context, _) => _MetricCard(
+                  title: 'Szansa opadu',
+                  value: '${current.rain.round()}%',
+                  icon: Icons.water_drop,
+                  accent: AppColors.primary,
+                  series: rainSeries,
+                  overlaySeries: rainInfluenceSeries,
+                  selectedIndex: _selectedIndex,
+                  nowIndex: nowIndex,
+                  fishInfluence: rainInfluence,
+                  fishColor: primary,
+                  fishSelected: fishUnlocked,
+                  seriesMin: 0,
+                  seriesMax: 100,
+                  forcePercentAxis: true,
+                  extra: Text(
+                    _rainAmountLabel(current.rainMm),
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  footer: fishUnlocked ? fish.advice['rain'] : null,
+                  progress: _chartAnim.value,
+                ),
+              ),
+              const SizedBox(height: 12),
+              AnimatedBuilder(
+                animation: _chartAnim,
+                builder: (context, _) => _MetricCard(
+                  title: 'Ciśnienie',
+                  value: '${current.pressure.round()} hPa',
+                  icon: Icons.speed,
+                  accent: _accentGreen,
+                  series: pressureSeries,
+                  overlaySeries: pressureInfluenceSeries,
+                  selectedIndex: _selectedIndex,
+                  nowIndex: nowIndex,
+                  fishInfluence: pressureInfluence,
+                  fishColor: primary,
+                  fishSelected: fishUnlocked,
+                  footer: fishUnlocked ? fish.advice['pressure'] : null,
+                  progress: _chartAnim.value,
+                ),
+              ),
+              const SizedBox(height: 12),
+              AnimatedBuilder(
+                animation: _chartAnim,
+                builder: (context, _) => _CelestialCard(
+                  selectedIndex: _selectedIndex,
+                  nowIndex: nowIndex,
+                  sun: widget.data.sun,
+                  moon: widget.data.moon,
+                  fishInfluence: astroInfluence,
+                  fishInfluenceSeries: astroInfluenceSeries,
+                  fishColor: primary,
+                  fishSelected: fishUnlocked,
+                  footer: fishUnlocked ? fish.advice['astro'] : null,
+                  progress: _chartAnim.value,
+                ),
+              ),
+              const SizedBox(height: 20),
+            ],
           ),
-          const SizedBox(height: 12),
-          AnimatedBuilder(
-            animation: _chartAnim,
-            builder: (context, _) => _MetricCard(
-              title: 'Ciśnienie',
-              value: '${current.pressure.round()} hPa',
-              icon: Icons.speed,
-              accent: _accentGreen,
-              series: pressureSeries,
-              overlaySeries: pressureInfluenceSeries,
-              selectedIndex: _selectedIndex,
-              nowIndex: nowIndex,
-              fishInfluence: pressureInfluence,
-              fishColor: primary,
-              fishSelected: fishUnlocked,
-              footer: fishUnlocked ? fish.advice['pressure'] : null,
-              progress: _chartAnim.value,
-            ),
-          ),
-          const SizedBox(height: 12),
-          AnimatedBuilder(
-            animation: _chartAnim,
-            builder: (context, _) => _CelestialCard(
-              selectedIndex: _selectedIndex,
-              nowIndex: nowIndex,
-              sun: widget.data.sun,
-              moon: widget.data.moon,
-              fishInfluence: astroInfluence,
-              fishInfluenceSeries: astroInfluenceSeries,
-              fishColor: primary,
-              fishSelected: fishUnlocked,
-              footer: fishUnlocked ? fish.advice['astro'] : null,
-              progress: _chartAnim.value,
-            ),
-          ),
-          const SizedBox(height: 20),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -407,7 +543,7 @@ class _SpotForecastSectionState extends State<SpotForecastSection>
       'Wrz',
       'Paź',
       'Lis',
-      'Gru'
+      'Gru',
     ];
     final month = months[date.month - 1];
     return '${date.day} $month';
@@ -420,8 +556,8 @@ class _SpotForecastSectionState extends State<SpotForecastSection>
         i == 0
             ? 'DZI'
             : i == 1
-                ? 'JUT'
-                : _weekdayShort(date.weekday),
+            ? 'JUT'
+            : _weekdayShort(date.weekday),
         '${date.day}',
       );
     });
@@ -463,6 +599,12 @@ class _SpotForecastSectionState extends State<SpotForecastSection>
     return 'Bezchmurnie';
   }
 
+  String _rainAmountLabel(double mm) {
+    if (mm <= 0) return 'brak mm';
+    if (mm < 0.1) return 'śladowo';
+    return '${mm.toStringAsFixed(1)} mm';
+  }
+
   IconData _conditionIcon(String label, int hour) {
     if (label.contains('Deszcz')) return Icons.cloudy_snowing;
     if (label.contains('opady')) return Icons.cloud;
@@ -486,7 +628,11 @@ class _SpotForecastSectionState extends State<SpotForecastSection>
         children: [
           Transform.rotate(
             angle: (degTo % 360) * math.pi / 180,
-            child: const Icon(Icons.navigation, size: 12, color: Colors.white70),
+            child: const Icon(
+              Icons.navigation,
+              size: 12,
+              color: Colors.white70,
+            ),
           ),
           const SizedBox(width: 4),
           Text(
@@ -510,7 +656,11 @@ class _SpotForecastSectionState extends State<SpotForecastSection>
   double _fishScore(_FishProfile fish, _HourPoint p) {
     final temp = _rangeScore(p.temp, fish.tempMin, fish.tempMax);
     final wind = _rangeScore(p.wind, fish.windMin, fish.windMax);
-    final pressure = _rangeScore(p.pressure, fish.pressureMin, fish.pressureMax);
+    final pressure = _rangeScore(
+      p.pressure,
+      fish.pressureMin,
+      fish.pressureMax,
+    );
     final rainPenalty = p.rain > fish.rainMax ? (p.rain - fish.rainMax) * 2 : 0;
     final base = (temp + wind + pressure) / 3;
     return (base - rainPenalty).clamp(0, 100);
@@ -582,12 +732,15 @@ class _HeaderCard extends StatelessWidget {
                 children: [
                   Container(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 8, vertical: 3),
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
                     decoration: BoxDecoration(
                       color: AppColors.primary.withValues(alpha: 0.16),
                       borderRadius: BorderRadius.circular(6),
-                      border:
-                          Border.all(color: AppColors.primary.withValues(alpha: 0.4)),
+                      border: Border.all(
+                        color: AppColors.primary.withValues(alpha: 0.4),
+                      ),
                     ),
                     child: Text(
                       timeLabel,
@@ -781,45 +934,50 @@ class _FishSelector extends StatelessWidget {
         ),
         const SizedBox(height: 6),
         Row(
-          children: fishes.map((fish) {
-            final selected = fish.id == selectedId;
-            return Expanded(
-              child: GestureDetector(
-                onTap: () => onSelect(fish.id),
-                child: Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 4),
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  decoration: BoxDecoration(
-                    color: selected ? const Color(0xFF1F2B48) : Colors.white10,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: selected
-                          ? fish.color.withValues(alpha: 0.7)
-                          : Colors.white10,
+          children: fishes
+              .map((fish) {
+                final selected = fish.id == selectedId;
+                return Expanded(
+                  child: GestureDetector(
+                    onTap: () => onSelect(fish.id),
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 4),
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      decoration: BoxDecoration(
+                        color: selected
+                            ? const Color(0xFF1F2B48)
+                            : Colors.white10,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: selected
+                              ? fish.color.withValues(alpha: 0.7)
+                              : Colors.white10,
+                        ),
+                        boxShadow: selected
+                            ? [
+                                BoxShadow(
+                                  color: fish.color.withValues(alpha: 0.2),
+                                  blurRadius: 12,
+                                ),
+                              ]
+                            : null,
+                      ),
+                      child: Text(
+                        fish.label,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: selected
+                              ? fish.color
+                              : const Color(0xFF94A3B8),
+                        ),
+                      ),
                     ),
-                    boxShadow: selected
-                        ? [
-                            BoxShadow(
-                              color: fish.color.withValues(alpha: 0.2),
-                              blurRadius: 12,
-                            ),
-                          ]
-                        : null,
                   ),
-                  child: Text(
-                    fish.label,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color:
-                          selected ? fish.color : const Color(0xFF94A3B8),
-                    ),
-                  ),
-                ),
-              ),
-            );
-          }).toList(growable: false),
+                );
+              })
+              .toList(growable: false),
         ),
       ],
     );
@@ -837,6 +995,7 @@ class _ActivityCard extends StatelessWidget {
   final Color fishColor;
   final int score;
   final int? fishScore;
+  final List<_ActivityFactor> factors;
   final VoidCallback onUnlock;
   final double progress;
 
@@ -851,6 +1010,7 @@ class _ActivityCard extends StatelessWidget {
     required this.fishColor,
     required this.score,
     required this.fishScore,
+    required this.factors,
     required this.onUnlock,
     required this.progress,
   });
@@ -878,11 +1038,15 @@ class _ActivityCard extends StatelessWidget {
             children: [
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.ssid_chart,
-                          color: _accentGreen, size: 18),
+                      const Icon(
+                        Icons.ssid_chart,
+                        color: _accentGreen,
+                        size: 18,
+                      ),
                       const SizedBox(width: 6),
                       const Text(
                         'Aktywność brań',
@@ -894,27 +1058,16 @@ class _ActivityCard extends StatelessWidget {
                       ),
                     ],
                   ),
-                  Row(
-                    children: [
-                      _Badge(value: '$score%', color: _accentGreen),
-                      if (fishSelected && fishUnlocked && fishScore != null)
-                        Padding(
-                          padding: const EdgeInsets.only(left: 6),
-                          child: _Badge(
-                              value: '$fishScore%', color: fishColor),
-                        ),
-                      if (!fishSelected)
-                        const Padding(
-                          padding: EdgeInsets.only(left: 6),
-                          child: _Badge(
-                              value: 'WYBIERZ GATUNEK',
-                              color: Color(0xFF64748B)),
-                        ),
-                    ],
-                  ),
+                  _ForecastChanceRing(score: score),
                 ],
               ),
               const SizedBox(height: 12),
+              _ActivityFactorsStrip(factors: factors),
+              if (fishSelected && fishUnlocked && fishScore != null) ...[
+                const SizedBox(height: 8),
+                _Badge(value: '$fishLabel: $fishScore%', color: fishColor),
+              ],
+              const SizedBox(height: 14),
               _ChartFrame(
                 height: 120,
                 series: series,
@@ -949,7 +1102,9 @@ class _ActivityCard extends StatelessWidget {
                           backgroundColor: AppColors.primary,
                           foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 18, vertical: 10),
+                            horizontal: 18,
+                            vertical: 10,
+                          ),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12),
                           ),
@@ -958,7 +1113,9 @@ class _ActivityCard extends StatelessWidget {
                         label: Text(
                           'Odblokuj dla: $fishLabel',
                           style: const TextStyle(
-                              fontWeight: FontWeight.w700, fontSize: 12),
+                            fontWeight: FontWeight.w700,
+                            fontSize: 12,
+                          ),
                         ),
                       ),
                     ),
@@ -966,6 +1123,220 @@ class _ActivityCard extends StatelessWidget {
                 ),
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ForecastChanceRing extends StatelessWidget {
+  final int score;
+
+  const _ForecastChanceRing({required this.score});
+
+  @override
+  Widget build(BuildContext context) {
+    final value = score.clamp(0, 100) / 100.0;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: value),
+      duration: const Duration(milliseconds: 420),
+      curve: Curves.easeOutCubic,
+      builder: (context, animated, _) {
+        final animatedScore = (animated * 100).round().clamp(0, 100);
+        return SizedBox(
+          width: 82,
+          height: 82,
+          child: CustomPaint(
+            painter: _ForecastChanceRingPainter(value: animated),
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '$animatedScore%',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                  const Text(
+                    'Szansa',
+                    style: TextStyle(
+                      color: Color(0xFFDBEAFE),
+                      fontSize: 8,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.3,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ForecastChanceRingPainter extends CustomPainter {
+  final double value;
+
+  const _ForecastChanceRingPainter({required this.value});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final radius = size.shortestSide / 2 - 8;
+    final rect = Rect.fromCircle(center: center, radius: radius);
+    final track = Paint()
+      ..color = Colors.white.withValues(alpha: 0.16)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 10
+      ..strokeCap = StrokeCap.round;
+    final progress = Paint()
+      ..shader = const SweepGradient(
+        colors: [Color(0xFFFFFFFF), Color(0xFFD8E6FF), Color(0xFFFFFFFF)],
+      ).createShader(rect)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 10
+      ..strokeCap = StrokeCap.round;
+    canvas.drawCircle(center, radius, track);
+    canvas.drawArc(
+      rect,
+      -math.pi / 2,
+      math.pi * 2 * value.clamp(0.0, 1.0),
+      false,
+      progress,
+    );
+    canvas.drawCircle(
+      center,
+      radius - 13,
+      Paint()..color = Colors.white.withValues(alpha: 0.07),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _ForecastChanceRingPainter oldDelegate) =>
+      oldDelegate.value != value;
+}
+
+class _ActivityFactorsStrip extends StatelessWidget {
+  final List<_ActivityFactor> factors;
+
+  const _ActivityFactorsStrip({required this.factors});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0B1121).withValues(alpha: 0.34),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+      ),
+      child: Column(
+        children: [
+          for (var i = 0; i < factors.length; i += 2) ...[
+            Row(
+              children: [
+                Expanded(child: _ActivityFactorPill(factor: factors[i])),
+                if (i + 1 < factors.length) ...[
+                  const SizedBox(width: 8),
+                  Expanded(child: _ActivityFactorPill(factor: factors[i + 1])),
+                ] else
+                  const Spacer(),
+              ],
+            ),
+            if (i + 2 < factors.length) const SizedBox(height: 8),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ActivityFactorPill extends StatelessWidget {
+  final _ActivityFactor factor;
+
+  const _ActivityFactorPill({required this.factor});
+
+  @override
+  Widget build(BuildContext context) {
+    final score = factor.score.clamp(0.0, 1.0);
+    final color = score >= 0.72
+        ? _accentGreen
+        : score >= 0.45
+        ? _accentAmber
+        : const Color(0xFFEF4444);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.035),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                factor.label,
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.66),
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  factor.value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '${(score * 100).round()}',
+                style: TextStyle(
+                  color: color.withValues(alpha: 0.95),
+                  fontSize: 10,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: score),
+              duration: const Duration(milliseconds: 320),
+              curve: Curves.easeOutCubic,
+              builder: (context, value, _) => LinearProgressIndicator(
+                value: value,
+                minHeight: 4,
+                backgroundColor: Colors.white.withValues(alpha: 0.10),
+                valueColor: AlwaysStoppedAnimation<Color>(color),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -989,10 +1360,7 @@ class _StrategyCard extends StatelessWidget {
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         gradient: LinearGradient(
-          colors: [
-            fishColor.withValues(alpha: 0.18),
-            const Color(0xFF0B1121),
-          ],
+          colors: [fishColor.withValues(alpha: 0.18), const Color(0xFF0B1121)],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
@@ -1009,9 +1377,10 @@ class _StrategyCard extends StatelessWidget {
               Text(
                 'Strategia: $fishLabel',
                 style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13),
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13,
+                ),
               ),
             ],
           ),
@@ -1045,6 +1414,9 @@ class _MetricCard extends StatelessWidget {
   final Widget? extra;
   final String? footer;
   final double progress;
+  final double? seriesMin;
+  final double? seriesMax;
+  final bool forcePercentAxis;
 
   const _MetricCard({
     required this.title,
@@ -1061,6 +1433,9 @@ class _MetricCard extends StatelessWidget {
     this.extra,
     this.footer,
     required this.progress,
+    this.seriesMin,
+    this.seriesMax,
+    this.forcePercentAxis = false,
   });
 
   @override
@@ -1144,9 +1519,11 @@ class _MetricCard extends StatelessWidget {
             selectedIndex: selectedIndex,
             nowIndex: nowIndex,
             overlayDashed: true,
+            seriesMin: seriesMin,
+            seriesMax: seriesMax,
             overlayMin: 0,
             overlayMax: 100,
-            showPercentAxis: fishSelected,
+            showPercentAxis: forcePercentAxis || fishSelected,
             progress: progress,
           ),
           const SizedBox(height: 4),
@@ -1233,12 +1610,14 @@ class _CelestialCard extends StatelessWidget {
               ),
               if (fishSelected)
                 _Badge(
-                    value: 'WPŁYW ${fishInfluence?.round() ?? 0}%',
-                    color: fishColor)
+                  value: 'WPŁYW ${fishInfluence?.round() ?? 0}%',
+                  color: fishColor,
+                )
               else
                 const _Badge(
-                    value: 'WYBIERZ GATUNEK',
-                    color: Color(0xFF64748B)),
+                  value: 'WYBIERZ GATUNEK',
+                  color: Color(0xFF64748B),
+                ),
             ],
           ),
           const SizedBox(height: 12),
@@ -1276,8 +1655,7 @@ class _CelestialCard extends StatelessWidget {
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final width = constraints.maxWidth;
-                final cursorX =
-                    (selectedIndex.clamp(0, 24) / 24) * width;
+                final cursorX = (selectedIndex.clamp(0, 24) / 24) * width;
                 return Stack(
                   children: [
                     CustomPaint(
@@ -1298,7 +1676,9 @@ class _CelestialCard extends StatelessWidget {
                       top: 0,
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 6, vertical: 2),
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
                         decoration: BoxDecoration(
                           color: Colors.white,
                           borderRadius: BorderRadius.circular(6),
@@ -1435,10 +1815,7 @@ class _AstroRow extends StatelessWidget {
         children: [
           Text(
             label,
-            style: const TextStyle(
-              fontSize: 9,
-              color: Color(0xFF94A3B8),
-            ),
+            style: const TextStyle(fontSize: 9, color: Color(0xFF94A3B8)),
           ),
           Text(
             value,
@@ -1495,7 +1872,9 @@ class _ChartFrame extends StatelessWidget {
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         final maxIndex = math.max(0, series.length - 1);
-        final cursorX = maxIndex == 0 ? 0.0 : (selectedIndex / maxIndex) * width;
+        final cursorX = maxIndex == 0
+            ? 0.0
+            : (selectedIndex / maxIndex) * width;
         final showAxis = showPercentAxis;
 
         return Stack(
@@ -1524,8 +1903,7 @@ class _ChartFrame extends StatelessWidget {
               left: cursorX - 18,
               top: 0,
               child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(6),
@@ -1571,7 +1949,6 @@ class _ChartFrame extends StatelessWidget {
       },
     );
   }
-
 }
 
 class _TimeAxis extends StatelessWidget {
@@ -1584,19 +1961,21 @@ class _TimeAxis extends StatelessWidget {
     const hours = [0, 6, 12, 18, 24];
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: hours.map((h) {
-        final active = selectedIndex == h;
-        return AnimatedDefaultTextStyle(
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOut,
-          style: TextStyle(
-            fontSize: 10,
-            fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-            color: active ? Colors.white : Colors.white30,
-          ),
-          child: Text(h < 10 ? '0$h:00' : '$h:00'),
-        );
-      }).toList(growable: false),
+      children: hours
+          .map((h) {
+            final active = selectedIndex == h;
+            return AnimatedDefaultTextStyle(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOut,
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                color: active ? Colors.white : Colors.white30,
+              ),
+              child: Text(h < 10 ? '0$h:00' : '$h:00'),
+            );
+          })
+          .toList(growable: false),
     );
   }
 }
@@ -1616,10 +1995,7 @@ class _Badge extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
         border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
         boxShadow: [
-          BoxShadow(
-            color: color.withValues(alpha: 0.35),
-            blurRadius: 10,
-          ),
+          BoxShadow(color: color.withValues(alpha: 0.35), blurRadius: 10),
         ],
       ),
       child: Text(
@@ -1675,14 +2051,7 @@ class _LineSeriesPainter extends CustomPainter {
     final span = (max - min).abs() < 0.01 ? 1.0 : max - min;
 
     final step = width / maxIndex;
-    final path = _smoothPath(
-      series,
-      step,
-      height,
-      min,
-      span,
-      progress,
-    );
+    final path = _smoothPath(series, step, height, min, span, progress);
 
     final fillPath = Path.from(path)
       ..lineTo(width, height)
@@ -1693,7 +2062,10 @@ class _LineSeriesPainter extends CustomPainter {
       ..shader = LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
-        colors: [lineColor.withValues(alpha: 0.35), lineColor.withValues(alpha: 0.0)],
+        colors: [
+          lineColor.withValues(alpha: 0.35),
+          lineColor.withValues(alpha: 0.0),
+        ],
       ).createShader(Rect.fromLTWH(0, 0, width, height));
 
     canvas.drawPath(fillPath, fillPaint);
@@ -1942,11 +2314,7 @@ class _CelestialPainter extends CustomPainter {
         12,
         Paint()..color = _accentAmber.withValues(alpha: 0.25),
       );
-      canvas.drawCircle(
-        animPos,
-        6,
-        Paint()..color = _accentAmber,
-      );
+      canvas.drawCircle(animPos, 6, Paint()..color = _accentAmber);
     }
 
     if (selectedIndex <= moonSet || selectedIndex >= moonRise) {
@@ -1955,10 +2323,12 @@ class _CelestialPainter extends CustomPainter {
           : (moonSet - moonRise).abs();
       final adjusted = crossesMidnight
           ? (selectedIndex < moonRise
-              ? selectedIndex + 24
-              : selectedIndex.toDouble())
+                ? selectedIndex + 24
+                : selectedIndex.toDouble())
           : selectedIndex.toDouble();
-      final t = span == 0 ? 0.0 : ((adjusted - moonRise) / span).clamp(0.0, 1.0);
+      final t = span == 0
+          ? 0.0
+          : ((adjusted - moonRise) / span).clamp(0.0, 1.0);
       final moonEndX = crossesMidnight ? moonEndXRaw + width : moonEndXRaw;
       final moonPos = _quadBezierPos(
         t,
@@ -1975,11 +2345,7 @@ class _CelestialPainter extends CustomPainter {
         11,
         Paint()..color = AppColors.primary.withValues(alpha: 0.28),
       );
-      canvas.drawCircle(
-        animPos,
-        5,
-        Paint()..color = AppColors.primary,
-      );
+      canvas.drawCircle(animPos, 5, Paint()..color = AppColors.primary);
     }
 
     final cursorX = (selectedIndex.clamp(0, 24) / 24) * width;
@@ -2031,8 +2397,10 @@ class _CelestialPainter extends CustomPainter {
   }
 
   Offset _quadBezierPos(double t, Offset p0, Offset p1, Offset p2) {
-    final x = (1 - t) * (1 - t) * p0.dx + 2 * (1 - t) * t * p1.dx + t * t * p2.dx;
-    final y = (1 - t) * (1 - t) * p0.dy + 2 * (1 - t) * t * p1.dy + t * t * p2.dy;
+    final x =
+        (1 - t) * (1 - t) * p0.dx + 2 * (1 - t) * t * p1.dx + t * t * p2.dx;
+    final y =
+        (1 - t) * (1 - t) * p0.dy + 2 * (1 - t) * t * p1.dy + t * t * p2.dy;
     return Offset(x, y);
   }
 
@@ -2096,6 +2464,18 @@ class _HourPoint {
   bool get isDay => hour >= 6 && hour <= 20;
 }
 
+class _ActivityFactor {
+  final String label;
+  final String value;
+  final double score;
+
+  const _ActivityFactor({
+    required this.label,
+    required this.value,
+    required this.score,
+  });
+}
+
 class _FishProfile {
   final String id;
   final String label;
@@ -2155,8 +2535,7 @@ const _fishProfiles = <String, _FishProfile>{
     id: 'zander',
     label: 'Sandacz',
     color: _accentPurple,
-    description:
-        'Sandacz to drapieżnik zmierzchowy, lubi mętną wodę i noc.',
+    description: 'Sandacz to drapieżnik zmierzchowy, lubi mętną wodę i noc.',
     advice: {
       'temp': 'Lubi umiarkowane ciepło i natlenioną wodę.',
       'wind': 'Silniejszy wiatr natlenia wodę i pobudza żer.',

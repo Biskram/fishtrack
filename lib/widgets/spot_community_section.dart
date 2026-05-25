@@ -38,11 +38,11 @@ class SpotCommunitySection extends StatelessWidget {
                     padding:
                         const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF3B82F6),
+                      color: const Color(0xFF7AA4FF),
                       borderRadius: BorderRadius.circular(12),
                       boxShadow: [
                         BoxShadow(
-                          color: const Color(0xFF3B82F6).withValues(alpha: 0.3),
+                          color: const Color(0xFF7AA4FF).withValues(alpha: 0.3),
                           blurRadius: 10,
                         )
                       ],

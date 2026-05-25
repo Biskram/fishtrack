@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../ui/app_theme.dart';
 import '../utils/constants.dart';
 
 class AppBottomNavItem {
@@ -30,6 +31,7 @@ class AppBottomNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     return SafeArea(
       top: false,
       child: Padding(
@@ -39,16 +41,14 @@ class AppBottomNav extends StatelessWidget {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
             decoration: BoxDecoration(
-              color: AppColors.surface2,
+              color: chrome.navBackground.withValues(alpha: 0.92),
               borderRadius: BorderRadius.circular(22),
-              border: Border.all(
-                color: AppColors.surface4.withValues(alpha: 0.7),
-              ),
+              border: Border.all(color: chrome.navBorder.withValues(alpha: 0.75)),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.35),
-                  blurRadius: 18,
-                  offset: const Offset(0, 10),
+                  color: chrome.favoriteSpotShadow.withValues(alpha: 0.45),
+                  blurRadius: 16,
+                  offset: const Offset(0, 8),
                 ),
               ],
             ),
@@ -84,9 +84,10 @@ class _NavItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final iconColor = selected ? AppColors.primary : AppColors.textSecondary;
+    final chrome = context.chrome;
+    final iconColor = selected ? Colors.white : chrome.navUnselected;
     final labelStyle = TextStyle(
-      color: selected ? Colors.white : AppColors.textSecondary,
+      color: selected ? Colors.white : chrome.navUnselected,
       fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
       fontSize: 10,
     );
@@ -100,10 +101,12 @@ class _NavItem extends StatelessWidget {
         margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
         padding: const EdgeInsets.symmetric(vertical: 5),
         decoration: BoxDecoration(
-          color: selected ? AppColors.surface3.withValues(alpha: 0.95) : null,
+          color: selected
+              ? chrome.navSelected
+              : chrome.subtleSurface.withValues(alpha: 0.20),
           borderRadius: BorderRadius.circular(18),
           border: selected
-              ? Border.all(color: AppColors.surface4.withValues(alpha: 0.7))
+              ? Border.all(color: Colors.white.withValues(alpha: 0.18))
               : null,
         ),
         child: Column(
@@ -128,7 +131,7 @@ class _NavItem extends StatelessWidget {
                         color: AppColors.success,
                         borderRadius: BorderRadius.circular(999),
                         border: Border.all(
-                          color: AppColors.surface2,
+                          color: chrome.navBackground,
                           width: 2,
                         ),
                       ),

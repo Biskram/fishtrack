@@ -93,6 +93,15 @@ function typeRank(featureType: string) {
   }
 }
 
+function isUsefulHydroName(name: string) {
+  const normalized = name.trim().replace(/\s+/g, ' ');
+  if (normalized.length < 3) return false;
+  const lower = normalized.toLowerCase();
+  if (lower === 'bez nazwy' || lower === 'unnamed') return false;
+  if (/^[\d\W_]+$/.test(normalized)) return false;
+  return true;
+}
+
 watersRouter.get(
   '/names',
   asyncHandler(async (req, res) => {
@@ -118,23 +127,57 @@ watersRouter.get(
       take: Math.min(1200, query.limit * 12),
     });
 
-    const items = rows
-      .map((row) => {
-        const name = (row.name ?? '').trim().replace(/\s+/g, ' ');
-        if (!name) return null;
-        const nameKey = normalizeNameKeySearch(normalizeNameKey(name));
-        return {
+    const grouped = new Map<
+      string,
+      {
+        name: string;
+        nameKey: string;
+        featureType: string;
+        count: number;
+        centroidLatTotal: number;
+        centroidLngTotal: number;
+        hydroFeatureIds: string[];
+        rank: number;
+      }
+    >();
+
+    for (const row of rows) {
+      const name = (row.name ?? '').trim().replace(/\s+/g, ' ');
+      if (!isUsefulHydroName(name)) continue;
+      const nameKey = normalizeNameKeySearch(normalizeNameKey(name));
+      const key = `${nameKey}__${row.featureType}`;
+      const entry = grouped.get(key);
+      if (!entry) {
+        grouped.set(key, {
           name,
           nameKey,
           featureType: row.featureType,
           count: 1,
-          centroidLat: row.centroidLat,
-          centroidLng: row.centroidLng,
+          centroidLatTotal: row.centroidLat,
+          centroidLngTotal: row.centroidLng,
+          hydroFeatureIds: [row.id],
           rank: typeRank(row.featureType),
-          hydroFeatureId: row.id,
-        };
-      })
-      .filter((it): it is NonNullable<typeof it> => it !== null)
+        });
+      } else {
+        entry.count += 1;
+        entry.centroidLatTotal += row.centroidLat;
+        entry.centroidLngTotal += row.centroidLng;
+        entry.hydroFeatureIds.push(row.id);
+      }
+    }
+
+    const items = Array.from(grouped.values())
+      .map((entry) => ({
+        name: entry.name,
+        nameKey: entry.nameKey,
+        featureType: entry.featureType,
+        count: entry.count,
+        centroidLat: entry.centroidLatTotal / entry.count,
+        centroidLng: entry.centroidLngTotal / entry.count,
+        rank: entry.rank,
+        hydroFeatureId:
+          entry.hydroFeatureIds.length === 1 ? entry.hydroFeatureIds[0] : null,
+      }))
       .sort((a, b) => {
         if (q.length >= 2) {
           const sa = matchScore(a.name, q);
@@ -347,13 +390,32 @@ watersRouter.get(
     const since = new Date(Date.now() - 1000 * 60 * 60 * 24 * query.days);
     const since48h = new Date(Date.now() - 1000 * 60 * 60 * 48);
 
+    let communityHydroFeatureId = query.hydroFeatureId ?? null;
+    let communityNameKeySearch = nameKeySearch;
+    let fallbackSpotId = query.spotId ?? null;
+
+    if (query.spotId && !communityHydroFeatureId && !communityNameKeySearch) {
+      const spot = await prisma.fishingSpot.findUnique({
+        where: { id: query.spotId },
+        select: { id: true, hydroFeatureId: true, nameKeySearch: true, name: true },
+      });
+      if (!spot) return res.status(404).json({ error: 'Spot not found' });
+      communityHydroFeatureId = spot.hydroFeatureId ?? null;
+      communityNameKeySearch =
+        spot.nameKeySearch ?? normalizeNameKeySearch(spot.name);
+      fallbackSpotId =
+        communityHydroFeatureId || communityNameKeySearch ? null : spot.id;
+    }
+
     const spotWhere = {
       isPrivate: false,
-      ...(query.spotId ? { id: query.spotId } : {}),
-      ...(query.hydroFeatureId ? { hydroFeatureId: query.hydroFeatureId } : {}),
-      ...(query.spotId || query.hydroFeatureId || !nameKeySearch
-        ? {}
-        : { nameKeySearch }),
+      ...(communityHydroFeatureId
+        ? { hydroFeatureId: communityHydroFeatureId }
+        : communityNameKeySearch
+          ? { nameKeySearch: communityNameKeySearch }
+          : fallbackSpotId
+            ? { id: fallbackSpotId }
+            : {}),
     } as any;
 
     const [postsRaw, anglers48hRows, fish7dCount, statsRows] = await Promise.all([
@@ -393,7 +455,7 @@ watersRouter.get(
       prisma.catchEntry.findMany({
         where: {
           createdAt: { gte: since },
-          countedForStats: true,
+          publishStatus: 'PUBLISHED',
           spot: spotWhere,
         },
         take: 5000,
@@ -673,8 +735,8 @@ watersRouter.get(
     }
 
     res.json({
-      nameKey: nameKeySearch ?? '',
-      hydroFeatureId: query.hydroFeatureId ?? null,
+      nameKey: communityNameKeySearch ?? '',
+      hydroFeatureId: communityHydroFeatureId ?? null,
       spotId: query.spotId ?? null,
       days: query.days,
       anglers48h: anglers48hRows.length,

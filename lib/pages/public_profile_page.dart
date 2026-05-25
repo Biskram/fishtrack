@@ -1,6 +1,7 @@
 // ignore_for_file: unused_element
 
 import 'package:flutter/material.dart';
+import 'package:lucide_flutter/lucide_flutter.dart';
 
 import '../models/public_profile.dart';
 import '../services/api_service.dart';
@@ -31,19 +32,22 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     return Scaffold(
+      backgroundColor: chrome.pageBackground,
       appBar: AppBar(title: const Text('Profil wędkarza')),
       body: FutureBuilder<PublicUserProfile>(
         future: _future,
         builder: (context, snapshot) {
+          final chrome = context.chrome;
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
           }
           if (!snapshot.hasData) {
-            return const Center(
+            return Center(
               child: Text(
                 'Nie udało się pobrać profilu.',
-                style: TextStyle(color: AppColors.textSecondary),
+                style: TextStyle(color: chrome.mutedText),
               ),
             );
           }
@@ -53,9 +57,11 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
           final progress = AppConfig.progressToNext(profile.xp);
           final nextLevel = AppConfig.nextLevel(profile.xp);
 
-          return ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
+          return Container(
+            color: chrome.pageBackground,
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
               AppGradientCard(
                 padding: const EdgeInsets.all(16),
                 child: Row(
@@ -64,13 +70,13 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
                       width: 56,
                       height: 56,
                       decoration: BoxDecoration(
-                        color: AppColors.surface2,
+                        color: chrome.cardBackgroundAlt,
                         borderRadius: BorderRadius.circular(18),
                         border: Border.all(
-                          color: AppColors.surface4.withValues(alpha: 0.7),
+                          color: chrome.cardBorder,
                         ),
                       ),
-                      child: const Icon(Icons.person, color: Colors.white),
+                      child: const Icon(LucideIcons.userRound, color: Colors.white),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -99,7 +105,7 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
                             Text(
                               'Do następnego: ${nextLevel.minXp - profile.xp} XP',
                               style: const TextStyle(
-                                color: AppColors.textSecondary,
+                                color: Colors.white70,
                                 fontWeight: FontWeight.w700,
                                 fontSize: 12,
                               ),
@@ -181,11 +187,11 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
                                 errorBuilder: (_, __, ___) => Container(
                                   width: 72,
                                   height: 72,
-                                  color: AppColors.surface2,
+                                  color: chrome.cardBackgroundAlt,
                                   alignment: Alignment.center,
-                                  child: const Icon(
-                                    Icons.image_not_supported,
-                                    color: Colors.white38,
+                                  child: Icon(
+                                    LucideIcons.imageOff,
+                                    color: chrome.mutedText,
                                   ),
                                 ),
                               ),
@@ -195,13 +201,10 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
                               width: 72,
                               height: 72,
                               decoration: BoxDecoration(
-                                color: AppColors.surface2,
+                                color: chrome.cardBackgroundAlt,
                                 borderRadius: BorderRadius.circular(14),
                               ),
-                              child: const Icon(
-                                Icons.emoji_events,
-                                color: Colors.white,
-                              ),
+                              child: const Icon(LucideIcons.trophy, color: Colors.white),
                             ),
                           const SizedBox(width: 12),
                           Expanded(
@@ -250,9 +253,9 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 const SizedBox(height: 4),
-                const Text(
+                Text(
                   'Pokazujemy tylko zdjęcia udostępnione w społeczności.',
-                  style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+                  style: TextStyle(color: chrome.mutedText, fontSize: 12),
                 ),
                 const SizedBox(height: 8),
                 for (final g in profile.publicFishDex) ...[
@@ -305,11 +308,11 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
                                       image: appImageProvider(g.heroPhotoUrl),
                                       fit: BoxFit.cover,
                                       errorBuilder: (_, __, ___) => Container(
-                                        color: AppColors.surface2,
+                                        color: chrome.cardBackgroundAlt,
                                         alignment: Alignment.center,
-                                        child: const Icon(
-                                          Icons.image_not_supported,
-                                          color: Colors.white38,
+                                        child: Icon(
+                                          LucideIcons.imageOff,
+                                          color: chrome.mutedText,
                                         ),
                                       ),
                                     ),
@@ -322,13 +325,13 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
                           Container(
                             height: 120,
                             decoration: BoxDecoration(
-                              color: AppColors.surface2,
+                              color: chrome.cardBackgroundAlt,
                               borderRadius: BorderRadius.circular(14),
                             ),
                             alignment: Alignment.center,
-                            child: const Text(
+                            child: Text(
                               'Brak publicznego zdjęcia',
-                              style: TextStyle(color: AppColors.textSecondary),
+                              style: TextStyle(color: chrome.mutedText),
                             ),
                           ),
                         if (g.photos.isNotEmpty) ...[
@@ -353,11 +356,11 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
                                         fit: BoxFit.cover,
                                         errorBuilder: (_, __, ___) =>
                                             Container(
-                                              color: AppColors.surface2,
+                                              color: chrome.cardBackgroundAlt,
                                               alignment: Alignment.center,
-                                              child: const Icon(
-                                                Icons.image_not_supported,
-                                                color: Colors.white38,
+                                              child: Icon(
+                                                LucideIcons.imageOff,
+                                                color: chrome.mutedText,
                                               ),
                                             ),
                                       ),
@@ -370,9 +373,9 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
                         ],
                         if (g.photos.isEmpty) ...[
                           const SizedBox(height: 10),
-                          const Text(
+                          Text(
                             'Brak publicznych zdjęć tego gatunku.',
-                            style: TextStyle(color: AppColors.textSecondary),
+                            style: TextStyle(color: chrome.mutedText),
                           ),
                         ],
                       ],
@@ -383,12 +386,13 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
               ],
               if (profile.publicFishDex.isEmpty) ...[
                 const SizedBox(height: 6),
-                const Text(
+                Text(
                   'Brak publicznych zdjęć użytkownika.',
-                  style: TextStyle(color: AppColors.textSecondary),
+                  style: TextStyle(color: chrome.mutedText),
                 ),
               ],
             ],
+            ),
           );
         },
       ),
@@ -415,11 +419,11 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
                       image: appImageProvider(p.photoUrl),
                       fit: BoxFit.cover,
                       errorBuilder: (_, __, ___) => Container(
-                        color: AppColors.surface2,
+                        color: context.chrome.cardBackgroundAlt,
                         alignment: Alignment.center,
-                        child: const Icon(
-                          Icons.image_not_supported,
-                          color: Colors.white38,
+                        child: Icon(
+                          LucideIcons.imageOff,
+                          color: context.chrome.mutedText,
                         ),
                       ),
                     ),
@@ -440,8 +444,8 @@ class _PublicProfilePageState extends State<PublicProfilePage> {
                   ),
                   Text(
                     _dateLabel(p.createdAt),
-                    style: const TextStyle(
-                      color: AppColors.textSecondary,
+                    style: TextStyle(
+                      color: context.chrome.mutedText,
                       fontWeight: FontWeight.w700,
                       fontSize: 12,
                     ),
@@ -501,7 +505,7 @@ class _LevelBadge extends StatelessWidget {
         asset,
         fit: BoxFit.contain,
         errorBuilder: (_, __, ___) =>
-            const Icon(Icons.emoji_events, color: Colors.white),
+            const Icon(LucideIcons.trophy, color: Colors.white),
       ),
     );
   }
@@ -513,13 +517,14 @@ class _LevelProgressBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     return ClipRRect(
       borderRadius: BorderRadius.circular(999),
       child: SizedBox(
         height: 8,
         child: Stack(
           children: [
-            Positioned.fill(child: Container(color: AppColors.surface)),
+            Positioned.fill(child: Container(color: chrome.cardBackgroundAlt)),
             Positioned.fill(
               child: FractionallySizedBox(
                 alignment: Alignment.centerLeft,
@@ -546,17 +551,18 @@ class _MiniStat extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: AppColors.surface2,
+        color: chrome.subtleSurface,
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: AppColors.surface4.withValues(alpha: 0.7)),
+        border: Border.all(color: chrome.subtleSurfaceBorder),
       ),
       child: Text(
         '$label • $value',
-        style: const TextStyle(
-          color: AppColors.textSecondary,
+        style: TextStyle(
+          color: chrome.mutedText,
           fontWeight: FontWeight.w600,
         ),
       ),
@@ -572,12 +578,13 @@ class _StatPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: AppColors.surface2,
+        color: chrome.cardBackgroundAlt,
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+        border: Border.all(color: chrome.cardBorder),
       ),
       child: Text(
         '$label: $value',
@@ -598,17 +605,18 @@ class _XpChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: AppColors.primary.withValues(alpha: 0.2),
+        color: chrome.primaryAccent.withValues(alpha: 0.18),
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: AppColors.primary.withValues(alpha: 0.6)),
+        border: Border.all(color: chrome.primaryAccent.withValues(alpha: 0.45)),
       ),
       child: Text(
         '$xp XP',
         style: const TextStyle(
-          color: AppColors.textPrimary,
+          color: Colors.white,
           fontWeight: FontWeight.w700,
           fontSize: 12,
         ),

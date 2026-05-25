@@ -1,4 +1,4 @@
-import 'dart:typed_data';
+import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
@@ -79,6 +79,16 @@ ImageProvider appImageProvider(String url) {
   final isTestBinding = bindingType.toLowerCase().contains('testwidgets');
   if (isTestBinding) {
     return MemoryImage(Uint8List.fromList(_transparentImagePng));
+  }
+  final trimmed = url.trim();
+  if (!kIsWeb &&
+      trimmed.isNotEmpty &&
+      !trimmed.startsWith('http://') &&
+      !trimmed.startsWith('https://')) {
+    final filePath = trimmed.startsWith('file://')
+        ? Uri.parse(trimmed).toFilePath()
+        : trimmed;
+    return FileImage(File(filePath));
   }
   return CachedNetworkImageProvider(url);
 }

@@ -42,13 +42,22 @@ authRouter.post(
   asyncHandler(async (req, res) => {
   const body = z
     .object({
-      email: z.string().email(),
+      login: z.string().min(1).optional(),
+      email: z.string().min(1).optional(),
       password: z.string().min(1),
     })
     .parse(req.body);
 
-  const user = await prisma.user.findUnique({
-    where: { email: body.email },
+  const login = (body.login ?? body.email ?? '').trim();
+  if (!login) throw new HttpError(400, 'Login is required');
+
+  const user = await prisma.user.findFirst({
+    where: {
+      OR: [
+        { email: { equals: login, mode: 'insensitive' } },
+        { username: { equals: login, mode: 'insensitive' } },
+      ],
+    },
     select: { id: true, passwordHash: true },
   });
   if (!user) throw new HttpError(401, 'Invalid credentials');

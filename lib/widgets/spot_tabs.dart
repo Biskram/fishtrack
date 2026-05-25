@@ -40,7 +40,7 @@ class SpotTabs extends StatelessWidget {
                     height: 36,
                     decoration: BoxDecoration(
                       gradient: const LinearGradient(
-                        colors: [Color(0xFF2563EB), Color(0xFF3B82F6)],
+                        colors: [Color(0xFF7AA4FF), Color(0xFF6B95FF)],
                       ),
                       borderRadius: BorderRadius.circular(999),
                       boxShadow: [

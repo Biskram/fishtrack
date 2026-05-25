@@ -9,10 +9,12 @@ android/.gradle/
 .DS_Store
 *.pem
 *.key
+*.p8
 GIS_EXPORT/
 14_GPKG/
 backend/data_import/
 backend/backups/
+backend/uploads/
 *.gpkg
 *.geojson
 

@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import { env } from '../config.js';
 
 const DEFAULT_HOST = 'https://weatherkit.apple.com';
+const WEATHERKIT_DATASETS = 'currentWeather,forecastHourly,forecastDaily';
 
 let cachedToken: { token: string; exp: number } | null = null;
 
@@ -53,8 +54,8 @@ async function getToken() {
       header: {
         alg: 'ES256',
         kid: env.WEATHERKIT_KEY_ID,
-        typ: 'JWT',
-      },
+        id: `${env.WEATHERKIT_TEAM_ID}.${env.WEATHERKIT_BUNDLE_ID}`,
+      } as jwt.JwtHeader & { id: string },
     },
   );
 
@@ -184,6 +185,33 @@ function moonPhaseToFraction(value: unknown) {
   return 0;
 }
 
+async function readWeatherKitJson(resp: Response) {
+  const contentType = resp.headers.get('content-type') ?? '';
+  const body = await resp.text();
+  const snippet = body.replace(/\s+/g, ' ').slice(0, 500);
+
+  if (!resp.ok) {
+    throw new Error(
+      `WeatherKit error ${resp.status} ${resp.statusText}; content-type=${contentType}; body=${snippet}`,
+    );
+  }
+
+  if (!contentType.toLowerCase().includes('application/json')) {
+    throw new Error(
+      `WeatherKit returned non-JSON response; status=${resp.status}; content-type=${contentType}; body=${snippet}`,
+    );
+  }
+
+  try {
+    return JSON.parse(body);
+  } catch (error) {
+    throw new Error(
+      `WeatherKit returned invalid JSON; status=${resp.status}; content-type=${contentType}; body=${snippet}`,
+      { cause: error },
+    );
+  }
+}
+
 export async function getWeatherKitForecast(input: {
   lat: number;
   lng: number;
@@ -194,27 +222,18 @@ export async function getWeatherKitForecast(input: {
   }
 
   const token = await getToken();
-  const host = env.WEATHERKIT_HOST ?? DEFAULT_HOST;
+  const host = (env.WEATHERKIT_HOST ?? DEFAULT_HOST).replace(/\/+$/, '');
   const url = new URL(
     `${host}/api/v1/weather/pl/${input.lat}/${input.lng}`,
   );
-  url.searchParams.set(
-    'dataSets',
-    'currentWeather,forecastHourly,forecastDaily,forecastAstronomy',
-  );
-  url.searchParams.set('units', 'metric');
+  url.searchParams.set('dataSets', WEATHERKIT_DATASETS);
 
   const resp = await fetch(url.toString(), {
     headers: {
       Authorization: `Bearer ${token}`,
     },
   });
-  if (!resp.ok) {
-    const body = await resp.text();
-    throw new Error(`WeatherKit error ${resp.status}: ${body}`);
-  }
-
-  const data = await resp.json();
+  const data = await readWeatherKitJson(resp);
   const timeZone = resolveTimeZone(data);
 
   const hourlyRaw =

@@ -2,8 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../utils/constants.dart';
-
+import '../ui/app_theme.dart';
 enum AppToastIcon { success, error, fish, trophy }
 
 String _assetFor(AppToastIcon icon) {
@@ -78,13 +77,18 @@ void showAppToast(
   AppToastIcon icon = AppToastIcon.fish,
   Duration duration = const Duration(seconds: 2),
 }) {
+  final chrome = context.chrome;
   final messenger = ScaffoldMessenger.maybeOf(context);
   if (messenger == null) return;
   messenger.hideCurrentSnackBar();
   messenger.showSnackBar(
     SnackBar(
       duration: duration,
-      backgroundColor: AppColors.surface2,
+      backgroundColor: chrome.toastBackground,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: chrome.toastBorder),
+      ),
       behavior: SnackBarBehavior.floating,
       content: Row(
         children: [
@@ -187,6 +191,7 @@ class _CenterOverlayToastState extends State<_CenterOverlayToast>
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     final size = MediaQuery.sizeOf(context);
     final maxWidth = widget.maxWidth ?? size.width.clamp(220, 300).toDouble();
     final anim = CurvedAnimation(parent: _c, curve: Curves.easeOutCubic);
@@ -215,15 +220,12 @@ class _CenterOverlayToastState extends State<_CenterOverlayToast>
                       Container(
                         margin: const EdgeInsets.symmetric(horizontal: 12),
                         decoration: BoxDecoration(
-                          color: Color.lerp(
-                            AppColors.primary,
-                            AppColors.accentBlue,
-                            0.55,
-                          ),
+                          gradient: chrome.primaryGradient,
                           borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: chrome.toastBorder),
                           boxShadow: [
                             BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.25),
+                              color: chrome.favoriteSpotShadow.withValues(alpha: 0.45),
                               blurRadius: 16,
                               offset: const Offset(0, 10),
                             ),

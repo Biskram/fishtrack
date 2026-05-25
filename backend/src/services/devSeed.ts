@@ -6,14 +6,15 @@ export async function ensureDevSeed() {
   if (env.NODE_ENV !== 'development') return;
   if ((process.env.AUTO_SEED ?? 'true') === 'false') return;
 
-  const passwordHash = await bcrypt.hash('password123', 10);
+  const passwordHash = await bcrypt.hash('1234', 10);
 
   const demoUsers = [
-    { email: 'demo1@fishtrack.app', username: 'Wędkarz#101', trustLevel: 'TRUSTED' as const },
-    { email: 'demo2@fishtrack.app', username: 'Wędkarz#102', trustLevel: 'NEW' as const },
-    { email: 'demo3@fishtrack.app', username: 'Wędkarz#103', trustLevel: 'NEW' as const },
-    { email: 'demo4@fishtrack.app', username: 'Wędkarz#104', trustLevel: 'VERIFIED' as const },
-    { email: 'demo5@fishtrack.app', username: 'Wędkarz#105', trustLevel: 'TRUSTED' as const },
+    { email: 'oliwier@fishtrack.app', username: 'Oliwier', trustLevel: 'TRUSTED' as const },
+    { email: 'marcel@fishtrack.app', username: 'Marcel', trustLevel: 'NEW' as const },
+    { email: 'bartek@fishtrack.app', username: 'Bartek', trustLevel: 'VERIFIED' as const },
+    { email: 'konto1@fishtrack.app', username: 'Konto1', trustLevel: 'NEW' as const },
+    { email: 'konto2@fishtrack.app', username: 'Konto2', trustLevel: 'TRUSTED' as const },
+    { email: 'konto3@fishtrack.app', username: 'Konto3', trustLevel: 'NEW' as const },
   ];
 
   const seedSpots = [

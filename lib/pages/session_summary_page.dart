@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:lucide_flutter/lucide_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../services/app_state.dart';
+import '../ui/app_theme.dart';
 import '../utils/constants.dart';
 import '../utils/image_providers.dart';
 import '../widgets/app_gradient_card.dart';
@@ -13,6 +16,7 @@ class SessionSummaryPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     final catches = result.catches;
 
     final photos = catches
@@ -58,15 +62,6 @@ class SessionSummaryPage extends StatelessWidget {
       return '${d.day} ${months[d.month - 1]} ${d.year}';
     }
 
-    String fmtDuration() {
-      final end = result.session.endedAt ?? DateTime.now();
-      final dur = end.difference(result.session.startedAt);
-      final h = dur.inHours;
-      final m = dur.inMinutes.remainder(60);
-      if (h <= 0) return '$m min';
-      return '${h}h ${m}m';
-    }
-
     String? headerUrl;
     for (final c in photos) {
       final u = (c.photoUrl ?? '').trim();
@@ -82,13 +77,13 @@ class SessionSummaryPage extends StatelessWidget {
         children: <Widget>[
           _SessionHeaderCard(
             spotName: result.session.spot.name,
-            method: result.session.method,
             dateLabel: fmtDate(result.session.startedAt),
-            durationLabel: fmtDuration(),
             headerUrl: headerUrl,
           ),
           const SizedBox(height: 12),
           AppGradientCard(
+            backgroundColor: chrome.cardBackground,
+            borderColor: chrome.cardBorder,
             padding: const EdgeInsets.all(14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -120,7 +115,7 @@ class SessionSummaryPage extends StatelessWidget {
                         child: Text(
                           '+${result.xpGained} XP',
                           style: TextStyle(
-                            color: AppColors.primary.withValues(alpha: 0.98),
+                            color: chrome.primaryAccentStrong,
                             fontWeight: FontWeight.w900,
                             fontSize: 12,
                           ),
@@ -135,7 +130,7 @@ class SessionSummaryPage extends StatelessWidget {
                       child: _MetricTile(
                         label: 'Złowione',
                         value: '$totalCaught',
-                        icon: Icons.catching_pokemon_rounded,
+                        icon: LucideIcons.fish,
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -143,11 +138,13 @@ class SessionSummaryPage extends StatelessWidget {
                       child: _MetricTile(
                         label: 'Gatunki',
                         value: '${fishCounts.length}',
-                        icon: Icons.widgets_rounded,
+                        icon: LucideIcons.layers,
                       ),
                     ),
                   ],
                 ),
+                const SizedBox(height: 10),
+                _SpeciesWrap(speciesCounts: fishCounts),
                 const SizedBox(height: 10),
                 Row(
                   children: [
@@ -156,8 +153,8 @@ class SessionSummaryPage extends StatelessWidget {
                         label: 'Największa',
                         value: bestLength == null
                             ? '—'
-                            : '${bestLength.fish} ${bestLength.lengthCm}cm',
-                        icon: Icons.straighten_rounded,
+                            : '${bestLength.fish} ${bestLength.lengthCm} cm',
+                        icon: LucideIcons.ruler,
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -166,8 +163,8 @@ class SessionSummaryPage extends StatelessWidget {
                         label: 'Najcięższa',
                         value: bestWeight == null
                             ? '—'
-                            : '${bestWeight.fish} ${bestWeight.weightKg}kg',
-                        icon: Icons.scale_rounded,
+                            : '${bestWeight.fish} ${bestWeight.weightKg} kg',
+                        icon: LucideIcons.scale,
                       ),
                     ),
                   ],
@@ -177,6 +174,8 @@ class SessionSummaryPage extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           AppGradientCard(
+            backgroundColor: chrome.cardBackground,
+            borderColor: chrome.cardBorder,
             padding: const EdgeInsets.all(14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -190,9 +189,9 @@ class SessionSummaryPage extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 if (catches.isEmpty)
-                  const Text(
+                  Text(
                     'Brak wpisów w tej sesji.',
-                    style: TextStyle(color: AppColors.textSecondary),
+                    style: TextStyle(color: chrome.mutedText),
                   )
                 else
                   for (final c in catches.take(24)) ...[
@@ -213,21 +212,18 @@ class SessionSummaryPage extends StatelessWidget {
 
 class _SessionHeaderCard extends StatelessWidget {
   final String spotName;
-  final String method;
   final String dateLabel;
-  final String durationLabel;
   final String? headerUrl;
 
   const _SessionHeaderCard({
     required this.spotName,
-    required this.method,
     required this.dateLabel,
-    required this.durationLabel,
     required this.headerUrl,
   });
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     return ClipRRect(
       borderRadius: BorderRadius.circular(22),
       child: Stack(
@@ -237,16 +233,22 @@ class _SessionHeaderCard extends StatelessWidget {
             width: double.infinity,
             child: headerUrl == null
                 ? Container(
-                    color: AppColors.surface2,
+                    color: chrome.cardBackgroundAlt,
                     child: Center(
                       child: Icon(
-                        Icons.photo,
+                        LucideIcons.image,
                         size: 56,
                         color: Colors.white.withValues(alpha: 0.22),
                       ),
                     ),
                   )
-                : Image(image: appImageProvider(headerUrl!), fit: BoxFit.cover),
+                : GestureDetector(
+                    onTap: () => _openPhotoViewer(context, headerUrl!),
+                    child: Image(
+                      image: appImageProvider(headerUrl!),
+                      fit: BoxFit.cover,
+                    ),
+                  ),
           ),
           Positioned.fill(
             child: DecoratedBox(
@@ -258,26 +260,6 @@ class _SessionHeaderCard extends StatelessWidget {
                   ],
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                ),
-              ),
-            ),
-          ),
-          Positioned(
-            left: 14,
-            top: 14,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: AppColors.primary.withValues(alpha: 0.18),
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: AppColors.primary.withValues(alpha: 0.35)),
-              ),
-              child: Text(
-                method.isEmpty ? '—' : method,
-                style: TextStyle(
-                  color: AppColors.primary.withValues(alpha: 0.98),
-                  fontWeight: FontWeight.w900,
-                  fontSize: 12,
                 ),
               ),
             ),
@@ -302,28 +284,13 @@ class _SessionHeaderCard extends StatelessWidget {
                 Row(
                   children: [
                     Icon(
-                      Icons.calendar_today_rounded,
+                      LucideIcons.calendarDays,
                       size: 14,
-                      color: Colors.white.withValues(alpha: 0.80),
+                      color: chrome.primaryAccentStrong,
                     ),
                     const SizedBox(width: 6),
                     Text(
                       dateLabel,
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.82),
-                        fontWeight: FontWeight.w700,
-                        fontSize: 12,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Icon(
-                      Icons.schedule_rounded,
-                      size: 14,
-                      color: Colors.white.withValues(alpha: 0.80),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      durationLabel,
                       style: TextStyle(
                         color: Colors.white.withValues(alpha: 0.82),
                         fontWeight: FontWeight.w700,
@@ -335,6 +302,16 @@ class _SessionHeaderCard extends StatelessWidget {
               ],
             ),
           ),
+          if (headerUrl != null)
+            Positioned(
+              right: 14,
+              top: 14,
+              child: _PhotoActionPill(
+                icon: LucideIcons.expand,
+                label: 'Zdjęcie',
+                onTap: () => _openPhotoViewer(context, headerUrl!),
+              ),
+            ),
         ],
       ),
     );
@@ -354,19 +331,28 @@ class _MetricTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.14),
+        gradient: LinearGradient(
+          colors: [
+            const Color(0xFF7AA4FF).withValues(alpha: 0.18),
+            const Color(0xFF6B95FF).withValues(alpha: 0.10),
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        color: const Color(0xFF131C2E),
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+        border: Border.all(color: chrome.cardBorder),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(icon, size: 16, color: AppColors.primary.withValues(alpha: 0.9)),
+              Icon(icon, size: 16, color: chrome.primaryAccentStrong),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -405,32 +391,66 @@ class _CatchRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     final url = (catchEntry.photoUrl ?? '').trim();
     final hasPhoto = url.isNotEmpty;
-
-    final status = catchEntry.publishStatus == 'PUBLISHED'
-        ? '🌍'
-        : catchEntry.publishStatus == 'PENDING'
-            ? '⏳'
-            : '🔒';
+    final details = <String>[
+      if (catchEntry.weightKg != null) '${catchEntry.weightKg} kg',
+      if ((catchEntry.baitType ?? '').trim().isNotEmpty)
+        'przynęta: ${catchEntry.baitType}',
+      if ((catchEntry.baitColor ?? '').trim().isNotEmpty)
+        'kolor: ${catchEntry.baitColor}',
+    ];
 
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: AppColors.surface.withValues(alpha: 0.85),
+        gradient: LinearGradient(
+          colors: [
+            const Color(0xFF7AA4FF).withValues(alpha: 0.14),
+            const Color(0xFF6B95FF).withValues(alpha: 0.08),
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        color: const Color(0xFF131C2E),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+        border: Border.all(color: chrome.cardBorder),
       ),
       child: Row(
         children: [
           if (hasPhoto)
-            ClipRRect(
-              borderRadius: BorderRadius.circular(14),
-              child: Image(
-                image: appThumbnailProvider(url, maxWidth: 320),
-                width: 56,
-                height: 56,
-                fit: BoxFit.cover,
+            GestureDetector(
+              onTap: () => _openPhotoViewer(context, url),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: Stack(
+                  children: [
+                    Image(
+                      image: appThumbnailProvider(url, maxWidth: 320),
+                      width: 56,
+                      height: 56,
+                      fit: BoxFit.cover,
+                    ),
+                    Positioned(
+                      right: 4,
+                      bottom: 4,
+                      child: Container(
+                        width: 18,
+                        height: 18,
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.45),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: const Icon(
+                          LucideIcons.expand,
+                          color: Colors.white,
+                          size: 10,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             )
           else
@@ -442,7 +462,7 @@ class _CatchRow extends StatelessWidget {
                 borderRadius: BorderRadius.circular(14),
               ),
               child: Icon(
-                Icons.photo,
+                LucideIcons.image,
                 color: Colors.white.withValues(alpha: 0.20),
               ),
             ),
@@ -453,8 +473,6 @@ class _CatchRow extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    Text(status),
-                    const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         catchEntry.fish,
@@ -471,20 +489,27 @@ class _CatchRow extends StatelessWidget {
                           color: Colors.white.withValues(alpha: 0.75),
                           fontWeight: FontWeight.w800,
                         ),
+                      )
+                    else
+                      Text(
+                        'Brak danych',
+                        style: TextStyle(
+                          color: chrome.mutedText,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12,
+                        ),
                       ),
                   ],
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  [
-                    if (catchEntry.weightKg != null) '${catchEntry.weightKg} kg',
-                    if (catchEntry.baitType != null) 'przynęta: ${catchEntry.baitType}',
-                    if (catchEntry.baitColor != null) 'kolor: ${catchEntry.baitColor}',
-                  ].join(' • '),
+                  details.isEmpty ? 'Brak danych' : details.join(' • '),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.70),
+                    color: details.isEmpty
+                        ? chrome.mutedText
+                        : Colors.white.withValues(alpha: 0.70),
                     fontWeight: FontWeight.w700,
                     fontSize: 12,
                   ),
@@ -496,4 +521,203 @@ class _CatchRow extends StatelessWidget {
       ),
     );
   }
+}
+
+class _SpeciesWrap extends StatelessWidget {
+  final Map<String, int> speciesCounts;
+
+  const _SpeciesWrap({required this.speciesCounts});
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    final entries = speciesCounts.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Gatunki w połowie',
+          style: TextStyle(
+            color: Colors.white.withValues(alpha: 0.78),
+            fontWeight: FontWeight.w800,
+            fontSize: 12,
+          ),
+        ),
+        const SizedBox(height: 8),
+        if (entries.isEmpty)
+          Text(
+            'Brak danych',
+            style: TextStyle(
+              color: chrome.mutedText,
+              fontWeight: FontWeight.w700,
+              fontSize: 12,
+            ),
+          )
+        else
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final e in entries)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF7AA4FF).withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: const Color(0xFF7AA4FF).withValues(alpha: 0.36),
+                    ),
+                  ),
+                  child: Text(
+                    '${e.key} (${e.value})',
+                    style: const TextStyle(
+                      color: Color(0xFFDCE8FF),
+                      fontWeight: FontWeight.w800,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
+class _PhotoActionPill extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  const _PhotoActionPill({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(999),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.30),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 14, color: Colors.white),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Future<void> _openPhotoViewer(BuildContext context, String url) async {
+  final uri = Uri.tryParse(url);
+  await showDialog<void>(
+    context: context,
+    builder: (_) => Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.all(12),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(20),
+        child: Container(
+          color: const Color(0xFF0B1121),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
+                decoration: BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(
+                      color: Colors.white.withValues(alpha: 0.08),
+                    ),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      LucideIcons.image,
+                      size: 16,
+                      color: Color(0xFF7AA4FF),
+                    ),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Zdjęcie połowu',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    if (uri != null)
+                      IconButton(
+                        tooltip: 'Pobierz',
+                        onPressed: () async {
+                          await launchUrl(uri, mode: LaunchMode.externalApplication);
+                        },
+                        icon: const Icon(
+                          LucideIcons.download,
+                          color: Color(0xFF7AA4FF),
+                        ),
+                      ),
+                    IconButton(
+                      tooltip: 'Zamknij',
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(LucideIcons.x, color: Colors.white),
+                    ),
+                  ],
+                ),
+              ),
+              Flexible(
+                child: InteractiveViewer(
+                  minScale: 1,
+                  maxScale: 5,
+                  child: AspectRatio(
+                    aspectRatio: 1,
+                    child: Image(
+                      image: appImageProvider(url),
+                      fit: BoxFit.contain,
+                    ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
+                child: Text(
+                  'Przybliżaj gestem i przeciągaj zdjęcie.',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.70),
+                    fontWeight: FontWeight.w600,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 }

@@ -16,6 +16,7 @@ class FeedPost {
   final String? baitType;
   final String? baitColor;
   final String? method;
+  final bool likedByMe;
 
   const FeedPost({
     required this.id,
@@ -35,5 +36,6 @@ class FeedPost {
     this.baitType,
     this.baitColor,
     this.method,
+    this.likedByMe = false,
   });
 }

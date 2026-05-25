@@ -15,9 +15,15 @@ const envSchema = z.object({
 
   CORS_ORIGIN: z.string().default('*'),
   ADMIN_EMAILS: z.string().default(''),
+  PUBLIC_BASE_URL: z.string().url().optional(),
+  UPLOAD_DIR: z.string().default('uploads'),
 
   RATE_LIMIT_WINDOW_MS: z.coerce.number().default(60_000),
   RATE_LIMIT_MAX: z.coerce.number().default(120),
+  RUN_STARTUP_BACKFILLS: z
+    .string()
+    .optional()
+    .transform((value) => value === 'true' || value === '1'),
 
   WEATHERKIT_TEAM_ID: z.string().optional(),
   WEATHERKIT_KEY_ID: z.string().optional(),

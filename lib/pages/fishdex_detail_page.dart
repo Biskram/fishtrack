@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_flutter/lucide_flutter.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../services/app_state.dart';
-import '../utils/app_config.dart';
-import '../utils/constants.dart';
+import '../ui/app_theme.dart';
 import '../utils/image_providers.dart';
 import '../widgets/app_gradient_card.dart';
 
@@ -14,6 +15,7 @@ class FishDexDetailPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     final state = AppStateScope.of(context);
 
     final spotNames = <String, String>{};
@@ -29,10 +31,10 @@ class FishDexDetailPage extends StatelessWidget {
     if (catches.isEmpty) {
       return Scaffold(
         appBar: AppBar(title: Text(fishName)),
-        body: const Center(
+        body: Center(
           child: Text(
             'Brak wpisów dla tego gatunku.',
-            style: TextStyle(color: AppColors.textSecondary),
+            style: TextStyle(color: chrome.mutedText),
           ),
         ),
       );
@@ -63,13 +65,14 @@ class FishDexDetailPage extends StatelessWidget {
     final latin = _latinNames[fishName];
 
     return Scaffold(
+      backgroundColor: chrome.pageBackground,
       appBar: AppBar(title: Text(fishName)),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
           AppGradientCard(
-            backgroundColor: AppColors.accentBlue,
-            borderColor: null,
+            backgroundColor: chrome.cardBackground,
+            borderColor: chrome.cardBorder,
             padding: const EdgeInsets.all(14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -103,15 +106,15 @@ class FishDexDetailPage extends StatelessWidget {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                       decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.18),
+                        color: chrome.cardBackgroundAlt,
                         borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+                        border: Border.all(color: chrome.cardBorder),
                       ),
                       child: Text(
-                        '+${AppConfig.xpFishDexNew} XP',
+                        '${stats?.count ?? catches.length} wpisów',
                         style: const TextStyle(
                           color: Colors.white,
-                          fontWeight: FontWeight.w900,
+                          fontWeight: FontWeight.w800,
                           fontSize: 12,
                         ),
                       ),
@@ -125,7 +128,7 @@ class FishDexDetailPage extends StatelessWidget {
                     aspectRatio: 16 / 10,
                     child: recordUrl.isEmpty
                         ? Container(
-                            color: Colors.black.withValues(alpha: 0.12),
+                            color: chrome.cardBackgroundAlt,
                             child: Center(
                               child: Image.asset(
                                 'odblokowana.png',
@@ -135,7 +138,53 @@ class FishDexDetailPage extends StatelessWidget {
                               ),
                             ),
                           )
-                        : Image(image: appImageProvider(recordUrl), fit: BoxFit.cover),
+                        : GestureDetector(
+                            onTap: () => _openFishDexPhotoViewer(
+                              context,
+                              url: recordUrl,
+                              title: fishName,
+                            ),
+                            child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Image(
+                                image: appImageProvider(recordUrl),
+                                fit: BoxFit.cover,
+                              ),
+                              DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      Colors.transparent,
+                                      Colors.black.withValues(alpha: 0.18),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              Positioned(
+                                right: 10,
+                                top: 10,
+                                child: Container(
+                                  width: 28,
+                                  height: 28,
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.34),
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(
+                                      color: Colors.white.withValues(alpha: 0.14),
+                                    ),
+                                  ),
+                                  child: const Icon(
+                                    LucideIcons.expand,
+                                    size: 14,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          )),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -143,7 +192,7 @@ class FishDexDetailPage extends StatelessWidget {
                   children: [
                     Expanded(
                       child: _StatBox(
-                        icon: Icons.catching_pokemon_rounded,
+                        icon: LucideIcons.fish,
                         label: 'Złowione',
                         value: '${stats?.count ?? catches.length}×',
                       ),
@@ -151,7 +200,7 @@ class FishDexDetailPage extends StatelessWidget {
                     const SizedBox(width: 10),
                     Expanded(
                       child: _StatBox(
-                        icon: Icons.straighten_rounded,
+                        icon: LucideIcons.ruler,
                         label: 'Długość',
                         value: stats?.bestLengthCm == null ? '—' : '${stats!.bestLengthCm} cm',
                       ),
@@ -159,26 +208,12 @@ class FishDexDetailPage extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _StatBox(
-                        icon: Icons.scale_rounded,
-                        label: 'Waga',
-                        value: stats?.bestWeightKg == null
-                            ? '—'
-                            : '${stats!.bestWeightKg!.toStringAsFixed(1)} kg',
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _StatBox(
-                        icon: Icons.workspace_premium_rounded,
-                        label: 'Nagroda',
-                        value: '+${AppConfig.xpFishDexNew}',
-                      ),
-                    ),
-                  ],
+                _StatBox(
+                  icon: LucideIcons.scale,
+                  label: 'Waga',
+                  value: stats?.bestWeightKg == null
+                      ? '—'
+                      : '${stats!.bestWeightKg!.toStringAsFixed(1)} kg',
                 ),
               ],
             ),
@@ -215,24 +250,25 @@ class _StatBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.14),
+        color: chrome.cardBackgroundAlt,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+        border: Border.all(color: chrome.cardBorder),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(icon, size: 16, color: Colors.white.withValues(alpha: 0.86)),
+              Icon(icon, size: 16, color: chrome.primaryAccentStrong),
               const SizedBox(width: 8),
               Text(
                 label,
                 style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.78),
+                  color: chrome.mutedText,
                   fontWeight: FontWeight.w800,
                   fontSize: 12,
                 ),
@@ -268,13 +304,14 @@ class _PhotoGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     final photos = catches
         .where((c) => (c.photoUrl ?? '').trim().isNotEmpty)
         .toList(growable: false);
     if (photos.isEmpty) {
-      return const Text(
+      return Text(
         'Brak zdjęć — dodaj rybę ze zdjęciem, żeby pojawiły się tutaj.',
-        style: TextStyle(color: AppColors.textSecondary),
+        style: TextStyle(color: chrome.mutedText),
       );
     }
 
@@ -325,15 +362,16 @@ class _CatchPhotoDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     final url = (catchEntry.photoUrl ?? '').trim();
     return Dialog(
       backgroundColor: Colors.transparent,
       insetPadding: const EdgeInsets.all(14),
       child: Container(
         decoration: BoxDecoration(
-          color: AppColors.surface,
+          color: chrome.cardBackground,
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: AppColors.divider),
+          border: Border.all(color: chrome.cardBorder),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -344,13 +382,27 @@ class _CatchPhotoDialog extends StatelessWidget {
               child: AspectRatio(
                 aspectRatio: 1,
                 child: url.isEmpty
-                    ? const Center(
+                    ? Center(
                         child: Text(
                           'Brak zdjęcia',
-                          style: TextStyle(color: AppColors.textSecondary),
+                          style: TextStyle(color: chrome.mutedText),
                         ),
                       )
-                    : Image(image: appImageProvider(url), fit: BoxFit.cover),
+                    : GestureDetector(
+                        onTap: () => _openFishDexPhotoViewer(
+                          context,
+                          url: url,
+                          title: fishName,
+                        ),
+                        child: InteractiveViewer(
+                          minScale: 1,
+                          maxScale: 5,
+                          child: Image(
+                            image: appImageProvider(url),
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                      ),
               ),
             ),
             Padding(
@@ -365,9 +417,41 @@ class _CatchPhotoDialog extends StatelessWidget {
                         ),
                   ),
                   const SizedBox(height: 6),
-                  Text(
-                    '$spotName • ${_formatDateTime(catchEntry.createdAt)}',
-                    style: const TextStyle(color: AppColors.textSecondary),
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: chrome.cardBackgroundAlt,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: chrome.cardBorder),
+                    ),
+                    child: Column(
+                      children: [
+                        _InfoRow(
+                          icon: LucideIcons.mapPin,
+                          label: 'Miejscówka',
+                          value: spotName,
+                        ),
+                        _InfoRow(
+                          icon: LucideIcons.calendarDays,
+                          label: 'Dzień',
+                          value: _formatDateTime(catchEntry.createdAt),
+                        ),
+                        if ((catchEntry.baitType ?? '').trim().isNotEmpty)
+                          _InfoRow(
+                            icon: LucideIcons.fish,
+                            label: 'Przynęta',
+                            value: catchEntry.baitType!.trim(),
+                          ),
+                        if ((catchEntry.baitColor ?? '').trim().isNotEmpty)
+                          _InfoRow(
+                            icon: LucideIcons.palette,
+                            label: 'Kolor',
+                            value: catchEntry.baitColor!.trim(),
+                          ),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 10),
                   Wrap(
@@ -381,19 +465,36 @@ class _CatchPhotoDialog extends StatelessWidget {
                           label: 'Waga',
                           value: '${catchEntry.weightKg!.toStringAsFixed(1)} kg',
                         ),
-                      _Chip(label: 'Metoda', value: catchEntry.method),
                       if ((catchEntry.baitType ?? '').trim().isNotEmpty)
-                        _Chip(label: 'Przynęta', value: catchEntry.baitType!.trim()),
-                      if ((catchEntry.baitColor ?? '').trim().isNotEmpty)
-                        _Chip(label: 'Kolor', value: catchEntry.baitColor!.trim()),
+                        _Chip(
+                          label: 'Na co',
+                          value: (catchEntry.baitColor ?? '').trim().isNotEmpty
+                              ? '${catchEntry.baitType!.trim()} • ${catchEntry.baitColor!.trim()}'
+                              : catchEntry.baitType!.trim(),
+                        ),
                     ],
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
                   Align(
                     alignment: Alignment.centerRight,
-                    child: TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: const Text('Zamknij'),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        if (url.isNotEmpty)
+                          TextButton.icon(
+                            onPressed: () async {
+                              final uri = Uri.tryParse(url);
+                              if (uri == null) return;
+                              await launchUrl(uri, mode: LaunchMode.externalApplication);
+                            },
+                            icon: const Icon(LucideIcons.download, size: 16),
+                            label: const Text('Pobierz'),
+                          ),
+                        TextButton(
+                          onPressed: () => Navigator.of(context).pop(),
+                          child: const Text('Zamknij'),
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -414,21 +515,70 @@ class _Chip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.08),
+        color: chrome.cardBackgroundAlt,
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+        border: Border.all(color: chrome.cardBorder),
       ),
       child: Text(
         '$label: $value',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
-          color: Colors.white.withValues(alpha: 0.78),
+          color: chrome.mutedText,
           fontWeight: FontWeight.w700,
         ),
+      ),
+    );
+  }
+}
+
+class _InfoRow extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String value;
+
+  const _InfoRow({
+    required this.icon,
+    required this.label,
+    required this.value,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 16, color: chrome.primaryAccentStrong),
+          const SizedBox(width: 8),
+          SizedBox(
+            width: 72,
+            child: Text(
+              label,
+              style: TextStyle(
+                color: chrome.mutedText,
+                fontWeight: FontWeight.w700,
+                fontSize: 12,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -444,6 +594,103 @@ String _formatDateTime(DateTime dt) {
   return '${_formatDate(dt)} $hh:$mm';
 }
 
+Future<void> _openFishDexPhotoViewer(
+  BuildContext context, {
+  required String url,
+  required String title,
+}) async {
+  final uri = Uri.tryParse(url);
+  await showDialog<void>(
+    context: context,
+    builder: (_) => Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.all(12),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(20),
+        child: Container(
+          color: const Color(0xFF0B1121),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
+                decoration: BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(
+                      color: Colors.white.withValues(alpha: 0.08),
+                    ),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      LucideIcons.image,
+                      size: 16,
+                      color: Color(0xFF7AA4FF),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    if (uri != null)
+                      IconButton(
+                        tooltip: 'Pobierz',
+                        onPressed: () async {
+                          await launchUrl(uri, mode: LaunchMode.externalApplication);
+                        },
+                        icon: const Icon(
+                          LucideIcons.download,
+                          color: Color(0xFF7AA4FF),
+                        ),
+                      ),
+                    IconButton(
+                      tooltip: 'Zamknij',
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(LucideIcons.x, color: Colors.white),
+                    ),
+                  ],
+                ),
+              ),
+              Flexible(
+                child: InteractiveViewer(
+                  minScale: 1,
+                  maxScale: 5,
+                  child: AspectRatio(
+                    aspectRatio: 1,
+                    child: Image(
+                      image: appImageProvider(url),
+                      fit: BoxFit.contain,
+                    ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
+                child: Text(
+                  'Przybliżaj gestem i przeciągaj zdjęcie.',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.70),
+                    fontWeight: FontWeight.w600,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 const _latinNames = <String, String>{
   'Szczupak': 'Esox lucius',
   'Okoń': 'Perca fluviatilis',
@@ -457,4 +704,14 @@ const _latinNames = <String, String>{
   'Karaś': 'Carassius carassius',
   'Boleń': 'Aspius aspius',
   'Kleń': 'Squalius cephalus',
+  'Amur': 'Ctenopharyngodon idella',
+  'Wzdręga': 'Scardinius erythrophthalmus',
+  'Krąp': 'Blicca bjoerkna',
+  'Jaź': 'Leuciscus idus',
+  'Brzana': 'Barbus barbus',
+  'Ukleja': 'Alburnus alburnus',
+  'Jazgarz': 'Gymnocephalus cernua',
+  'Miętus': 'Lota lota',
+  'Pstrąg potokowy': 'Salmo trutta m. fario',
+  'Pstrąg tęczowy': 'Oncorhynchus mykiss',
 };

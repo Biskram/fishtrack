@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:lucide_flutter/lucide_flutter.dart';
 
 import '../models/app_notification.dart';
 import '../services/app_shell_actions.dart';
 import '../services/app_state.dart';
 import '../services/backend_api.dart';
-import '../utils/constants.dart';
+import '../ui/app_theme.dart';
 import '../widgets/app_heart_button.dart';
 
 class NotificationsPage extends StatefulWidget {
@@ -54,23 +55,12 @@ class _NotificationsPageState extends State<NotificationsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    final unreadCount = _items.where((n) => n.unread).length;
     return Scaffold(
+      backgroundColor: chrome.pageBackground,
       appBar: AppBar(
         title: const Text('Powiadomienia'),
-        actions: [
-          IconButton(
-            tooltip: 'Odśwież',
-            icon: const Icon(Icons.refresh),
-            onPressed: () async {
-              setState(() {
-                _items.clear();
-                _cursor = null;
-                _done = false;
-              });
-              await _loadMore();
-            },
-          ),
-        ],
       ),
       body: _items.isEmpty && _loading
           ? const Center(child: CircularProgressIndicator())
@@ -84,15 +74,24 @@ class _NotificationsPageState extends State<NotificationsPage> {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
                 children: [
+                  _NotificationsHeroCard(
+                    unreadCount: unreadCount,
+                    totalCount: _items.length,
+                    loading: _loading,
+                    onRefresh: () async {
+                      setState(() {
+                        _items.clear();
+                        _cursor = null;
+                        _done = false;
+                      });
+                      await _loadMore();
+                    },
+                  ),
+                  const SizedBox(height: 16),
                   if (_items.isEmpty)
-                    const Padding(
+                    Padding(
                       padding: EdgeInsets.only(top: 60),
-                      child: Center(
-                        child: Text(
-                          'Brak powiadomień.',
-                          style: TextStyle(color: AppColors.textSecondary),
-                        ),
-                      ),
+                      child: const _NotificationsEmptyState(),
                     )
                   else ..._buildGrouped(context),
                   if (_loading)
@@ -104,14 +103,15 @@ class _NotificationsPageState extends State<NotificationsPage> {
                     Padding(
                       padding: const EdgeInsets.only(top: 16),
                       child: Center(
-                        child: TextButton(
+                        child: TextButton.icon(
                           onPressed: _loadMore,
-                          child: Text(
-                            'WCZYTAJ STARSZE',
+                          icon: const Icon(LucideIcons.chevronsDown, size: 16),
+                          label: Text(
+                            'Pokaż starsze',
                             style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.50),
+                              color: Colors.white.withValues(alpha: 0.68),
                               fontWeight: FontWeight.w900,
-                              letterSpacing: 1.2,
+                              letterSpacing: 0.2,
                             ),
                           ),
                         ),
@@ -150,29 +150,128 @@ class _NotificationsPageState extends State<NotificationsPage> {
     for (final d in days) {
       out.add(
         Padding(
-          padding: const EdgeInsets.only(top: 14, bottom: 10),
-          child: Text(
-            dayLabel(d),
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.55),
-              fontWeight: FontWeight.w900,
-              letterSpacing: 1.1,
-            ),
+          padding: const EdgeInsets.only(top: 12, bottom: 10),
+          child: _DayHeader(
+            label: dayLabel(d),
+            count: byDay[d]!.length,
           ),
         ),
       );
-      out.addAll(byDay[d]!.map((n) => _NotificationTile(n)));
+      out.addAll(
+        byDay[d]!.map(
+          (n) => _NotificationTile(
+            n,
+            totalInDay: byDay[d]!.length,
+          ),
+        ),
+      );
     }
     return out;
   }
 }
 
-class _NotificationTile extends StatelessWidget {
-  final AppNotification n;
-  const _NotificationTile(this.n);
+class _NotificationsHeroCard extends StatelessWidget {
+  final int unreadCount;
+  final int totalCount;
+  final bool loading;
+  final Future<void> Function() onRefresh;
+
+  const _NotificationsHeroCard({
+    required this.unreadCount,
+    required this.totalCount,
+    required this.loading,
+    required this.onRefresh,
+  });
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: chrome.primaryGradient,
+        borderRadius: BorderRadius.circular(26),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+        boxShadow: [
+          BoxShadow(
+            color: chrome.favoriteSpotShadow.withValues(alpha: 0.24),
+            blurRadius: 18,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: const Icon(
+                  LucideIcons.bellRing,
+                  color: Colors.white,
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 12),
+              const Expanded(
+                child: Text(
+                  'Twoje centrum aktywności',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 18,
+                  ),
+                ),
+              ),
+              _HeroRefreshButton(
+                loading: loading,
+                onTap: onRefresh,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            unreadCount == 0
+                ? 'Wszystko przeczytane'
+                : 'Nowe: $unreadCount',
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w900,
+              fontSize: 24,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            totalCount == 0
+                ? 'Gdy pojawia sie aktywnosc, zobaczysz ja tutaj.'
+                : 'Lacznie powiadomien: $totalCount',
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.84),
+              fontWeight: FontWeight.w600,
+              fontSize: 12.5,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _NotificationTile extends StatelessWidget {
+  final AppNotification n;
+  final int totalInDay;
+
+  const _NotificationTile(this.n, {required this.totalInDay});
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
     final isLike = n.type == 'LIKE';
     final isComment = n.type == 'COMMENT';
     final title = isLike
@@ -198,12 +297,14 @@ class _NotificationTile extends StatelessWidget {
         );
       }
       if (isComment) {
-        return const Icon(Icons.chat_bubble_rounded, color: AppColors.primary);
+        return Icon(LucideIcons.messageCircle, color: chrome.primaryAccent);
       }
-      return const Icon(Icons.info_outline, color: AppColors.primary);
+      return Icon(LucideIcons.info, color: chrome.primaryAccent);
     }
 
-    final bg = Color.lerp(AppColors.surface2, Colors.black, 0.35)!;
+    final bg = n.unread
+        ? chrome.cardBackground
+        : chrome.cardBackgroundAlt.withValues(alpha: 0.84);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
@@ -219,8 +320,21 @@ class _NotificationTile extends StatelessWidget {
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: bg,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(
+              color: n.unread
+                  ? Colors.white.withValues(alpha: 0.12)
+                  : chrome.cardBorder,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: chrome.favoriteSpotShadow.withValues(
+                  alpha: n.unread ? 0.22 : 0.14,
+                ),
+                blurRadius: n.unread ? 16 : 10,
+                offset: const Offset(0, 7),
+              ),
+            ],
           ),
           child: Row(
             children: [
@@ -231,10 +345,10 @@ class _NotificationTile extends StatelessWidget {
                     width: 44,
                     height: 44,
                     decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.white.withValues(alpha: 0.06),
+                      gradient: chrome.primaryGradient,
+                      borderRadius: BorderRadius.circular(16),
                       border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.10),
+                        color: Colors.white.withValues(alpha: 0.14),
                       ),
                     ),
                     child: Center(child: leading()),
@@ -247,7 +361,7 @@ class _NotificationTile extends StatelessWidget {
                         width: 10,
                         height: 10,
                         decoration: const BoxDecoration(
-                          color: AppColors.primary,
+                          color: Color(0xFF7AA4FF),
                           shape: BoxShape.circle,
                         ),
                       ),
@@ -261,33 +375,62 @@ class _NotificationTile extends StatelessWidget {
                   children: [
                     Text(
                       title,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         color: Colors.white,
                         fontWeight: FontWeight.w900,
+                        fontSize: 14.5,
                       ),
                     ),
                     if (extraLine.isNotEmpty) ...[
-                      const SizedBox(height: 2),
+                      const SizedBox(height: 4),
                       Text(
                         extraLine,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          color: AppColors.textSecondary,
+                          color: Colors.white70,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
                     ],
                     const SizedBox(height: 6),
-                    Text(
-                      time,
-                      style: const TextStyle(
-                        color: AppColors.primary,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 12,
-                      ),
+                    Row(
+                      children: [
+                        Text(
+                          time,
+                          style: TextStyle(
+                            color: chrome.primaryAccentStrong,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 12,
+                          ),
+                        ),
+                        if (n.unread) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.10),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.08),
+                              ),
+                            ),
+                            child: const Text(
+                              'Nowe',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 10.5,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ],
                 ),
@@ -295,19 +438,20 @@ class _NotificationTile extends StatelessWidget {
               if ((n.post?.photoUrl ?? '').isNotEmpty) ...[
                 const SizedBox(width: 12),
                 ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(16),
                   child: Image.network(
                     n.post!.photoUrl,
-                    width: 54,
-                    height: 54,
+                    width: totalInDay > 4 ? 50 : 58,
+                    height: totalInDay > 4 ? 50 : 58,
                     fit: BoxFit.cover,
                     errorBuilder: (_, __, ___) => Container(
-                      width: 54,
-                      height: 54,
-                      color: Colors.white.withValues(alpha: 0.06),
-                      child: const Icon(
-                        Icons.image_not_supported_outlined,
-                        color: AppColors.textSecondary,
+                      width: 58,
+                      height: 58,
+                      color: chrome.cardBackgroundAlt,
+                      child: Icon(
+                        LucideIcons.imageOff,
+                        color: chrome.mutedText,
+                        size: 18,
                       ),
                     ),
                   ),
@@ -326,5 +470,149 @@ class _NotificationTile extends StatelessWidget {
     if (diff.inMinutes < 60) return '${diff.inMinutes} min temu';
     if (diff.inHours < 24) return '${diff.inHours} godz. temu';
     return '${diff.inDays} dni temu';
+  }
+}
+
+class _HeroRefreshButton extends StatelessWidget {
+  final bool loading;
+  final Future<void> Function() onTap;
+
+  const _HeroRefreshButton({
+    required this.loading,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        onTap: loading ? null : onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Ink(
+          width: 42,
+          height: 42,
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+          ),
+          child: Center(
+            child: loading
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Icon(
+                    LucideIcons.refreshCw,
+                    color: Colors.white,
+                    size: 18,
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NotificationsEmptyState extends StatelessWidget {
+  const _NotificationsEmptyState();
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: chrome.cardBackground,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: chrome.cardBorder),
+      ),
+      child: Column(
+        children: [
+          Container(
+            width: 54,
+            height: 54,
+            decoration: BoxDecoration(
+              gradient: chrome.primaryGradient,
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: const Icon(
+              LucideIcons.bellOff,
+              color: Colors.white,
+              size: 24,
+            ),
+          ),
+          const SizedBox(height: 14),
+          const Text(
+            'Na razie cisza',
+            style: TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w900,
+              fontSize: 18,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Kiedy ktos zareaguje na Twoje wpisy albo pojawi sie nowa aktywnosc, zobaczysz to tutaj.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.72),
+              fontWeight: FontWeight.w600,
+              fontSize: 12.5,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DayHeader extends StatelessWidget {
+  final String label;
+  final int count;
+
+  const _DayHeader({
+    required this.label,
+    required this.count,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    return Row(
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            color: Colors.white.withValues(alpha: 0.58),
+            fontWeight: FontWeight.w900,
+            letterSpacing: 1.0,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: chrome.subtleSurface.withValues(alpha: 0.74),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: chrome.subtleSurfaceBorder),
+          ),
+          child: Text(
+            '$count',
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.82),
+              fontWeight: FontWeight.w800,
+              fontSize: 11,
+            ),
+          ),
+        ),
+      ],
+    );
   }
 }

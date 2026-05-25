@@ -17,7 +17,7 @@ export const appConfig = {
         pageSize: 20,
         reportHideThreshold: 3,
         // Legacy cap for /api/feed POST. Real cap is based on user trust level (see trust.dailyPublicPostCap).
-        maxPostsPerDay: 5,
+        maxPostsPerDay: 30,
     },
     sessions: {
         maxSpeciesCountedPerDay: 3,
@@ -32,14 +32,14 @@ export const appConfig = {
     trust: {
         // Public posts/day per trust level.
         dailyPublicPostCap: {
-            NEW: 5,
-            TRUSTED: 5,
-            VERIFIED: 5,
+            NEW: 30,
+            TRUSTED: 30,
+            VERIFIED: 30,
             LIMITED: 0,
         },
-        publicPostCooldownSeconds: 120,
-        // First N public posts are always "pending review" for new accounts.
-        firstPublicPostsPendingCount: 3,
+        publicPostCooldownSeconds: 0,
+        // MVP/test build: public catches should appear immediately; moderation is report/admin based.
+        firstPublicPostsPendingCount: 0,
         // Used only for automatic trust promotion (MVP).
         minAccountAgeDaysForTrusted: 3,
         requiredCleanPublicPostsForTrusted: 5,

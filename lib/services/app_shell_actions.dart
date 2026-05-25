@@ -2,8 +2,16 @@ import 'package:flutter/material.dart';
 
 typedef OpenFeedFn = void Function({String? postId});
 typedef OpenMapFn =
-    void Function({String? waterName, double? lat, double? lng});
+    void Function({
+      String? waterName,
+      double? lat,
+      double? lng,
+      bool searchMode,
+    });
 typedef OpenHomeFn = void Function();
+typedef OpenProfileFn = void Function();
+typedef OpenNotificationsFn = Future<void> Function();
+typedef SetShellTopBarVisibleFn = void Function(bool visible);
 typedef ShowCatchSavedOverlayFn =
     Future<void> Function({
       required String title,
@@ -21,5 +29,8 @@ class AppShellActions {
   static OpenFeedFn? openFeed;
   static OpenMapFn? openMap;
   static OpenHomeFn? openHome;
+  static OpenProfileFn? openProfile;
+  static OpenNotificationsFn? openNotifications;
+  static SetShellTopBarVisibleFn? setShellTopBarVisible;
   static ShowCatchSavedOverlayFn? showCatchSavedOverlay;
 }

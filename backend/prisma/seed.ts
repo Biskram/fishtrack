@@ -9,80 +9,76 @@ function normalizeNameKey(name: string) {
 }
 
 async function main() {
-  const passwordHash = await bcrypt.hash('password123', 10);
+  const passwordHash = await bcrypt.hash('1234', 10);
 
-  const user = await prisma.user.upsert({
-    where: { email: 'demo@fishtrack.app' },
-    update: {
-      passwordHash,
-      username: 'Wędkarz#120',
-      trustLevel: 'TRUSTED',
+  const users = [
+    { email: 'oliwier@fishtrack.app', username: 'Oliwier', trustLevel: 'TRUSTED' as const },
+    { email: 'marcel@fishtrack.app', username: 'Marcel', trustLevel: 'NEW' as const },
+    { email: 'bartek@fishtrack.app', username: 'Bartek', trustLevel: 'VERIFIED' as const },
+    { email: 'konto1@fishtrack.app', username: 'Konto1', trustLevel: 'NEW' as const },
+    { email: 'konto2@fishtrack.app', username: 'Konto2', trustLevel: 'TRUSTED' as const },
+    { email: 'konto3@fishtrack.app', username: 'Konto3', trustLevel: 'NEW' as const },
+  ];
+
+  const seedSpots = [
+    {
+      name: 'Wisła – Warszawa',
+      nameKey: normalizeNameKey('Wisła – Warszawa'),
+      lat: 52.2297,
+      lng: 21.0122,
+      region: 'Mazowieckie',
     },
-    create: {
-      email: 'demo@fishtrack.app',
-      username: 'Wędkarz#120',
-      passwordHash,
-      xp: 0,
-      trustLevel: 'TRUSTED',
+    {
+      name: 'Jezioro Zegrzyńskie',
+      nameKey: normalizeNameKey('Jezioro Zegrzyńskie'),
+      lat: 52.4379,
+      lng: 21.0633,
+      region: 'Mazowieckie',
     },
-    select: { id: true },
-  });
+    {
+      name: 'Odra – Wrocław',
+      nameKey: normalizeNameKey('Odra – Wrocław'),
+      lat: 51.1079,
+      lng: 17.0385,
+      region: 'Dolnośląskie',
+    },
+  ];
 
-  await prisma.fishingSpot.createMany({
-    data: [
-      {
-        ownerId: user.id,
-        name: 'Wisła – Warszawa',
-        nameKey: normalizeNameKey('Wisła – Warszawa'),
-        lat: 52.2297,
-        lng: 21.0122,
-        region: 'Mazowieckie',
+  for (const account of users) {
+    const user = await prisma.user.upsert({
+      where: { email: account.email },
+      update: {
+        passwordHash,
+        username: account.username,
+        trustLevel: account.trustLevel,
       },
-      {
-        ownerId: user.id,
-        name: 'Jezioro Zegrzyńskie',
-        nameKey: normalizeNameKey('Jezioro Zegrzyńskie'),
-        lat: 52.4379,
-        lng: 21.0633,
-        region: 'Mazowieckie',
+      create: {
+        email: account.email,
+        username: account.username,
+        passwordHash,
+        xp: 0,
+        trustLevel: account.trustLevel,
       },
-      {
-        ownerId: user.id,
-        name: 'Odra – Wrocław',
-        nameKey: normalizeNameKey('Odra – Wrocław'),
-        lat: 51.1079,
-        lng: 17.0385,
-        region: 'Dolnośląskie',
-      },
-    ],
-    skipDuplicates: true,
-  });
+      select: { id: true, email: true },
+    });
 
-  await prisma.waterBody.createMany({
-    data: [
-      {
-        osmType: OsmElementType.RELATION,
-        osmId: '123456',
-        name: 'Jezioro Zegrzyńskie',
-        waterType: 'reservoir',
-        lat: 52.4379,
-        lng: 21.0633,
-      },
-      {
-        osmType: OsmElementType.WAY,
-        osmId: '654321',
-        name: 'Staw (demo)',
-        waterType: 'pond',
-        lat: 52.2297,
-        lng: 21.0322,
-      },
-    ],
-    skipDuplicates: true,
-  });
+    await prisma.fishingSpot.createMany({
+      data: seedSpots.map((spot) => ({
+        ownerId: user.id,
+        ...spot,
+      })),
+      skipDuplicates: true,
+    });
 
-  const demo = await prisma.user.findUnique({ where: { email: 'demo@fishtrack.app' } });
-  const spot = await prisma.fishingSpot.findFirst({ where: { name: 'Wisła – Warszawa' } });
-  if (demo && spot) {
+    const demo = await prisma.user.findUnique({ where: { email: account.email } });
+    const spot = await prisma.fishingSpot.findFirst({
+      where: { ownerId: user.id, name: 'Wisła – Warszawa' },
+    });
+    if (!demo || !spot) continue;
+
+    const catchesCount = await prisma.catchEntry.count({ where: { userId: demo.id } });
+    if (catchesCount > 0) continue;
+
     const session = await prisma.fishingSession.create({
       data: {
         userId: demo.id,
@@ -122,6 +118,28 @@ async function main() {
       },
     });
   }
+
+  await prisma.waterBody.createMany({
+    data: [
+      {
+        osmType: OsmElementType.RELATION,
+        osmId: '123456',
+        name: 'Jezioro Zegrzyńskie',
+        waterType: 'reservoir',
+        lat: 52.4379,
+        lng: 21.0633,
+      },
+      {
+        osmType: OsmElementType.WAY,
+        osmId: '654321',
+        name: 'Staw (demo)',
+        waterType: 'pond',
+        lat: 52.2297,
+        lng: 21.0322,
+      },
+    ],
+    skipDuplicates: true,
+  });
 }
 
 main()

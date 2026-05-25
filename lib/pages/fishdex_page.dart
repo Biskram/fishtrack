@@ -1,7 +1,11 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
+import 'package:lucide_flutter/lucide_flutter.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 
 import '../services/app_state.dart';
+import '../ui/app_theme.dart';
 import '../utils/constants.dart';
 import '../utils/image_providers.dart';
 import '../widgets/app_gradient_card.dart';
@@ -113,6 +117,7 @@ class _FishDexPageState extends State<FishDexPage>
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     final state = AppStateScope.of(context);
     final stats = state.fishDexStats;
 
@@ -150,8 +155,9 @@ class _FishDexPageState extends State<FishDexPage>
       padding: const EdgeInsets.all(16),
       children: [
         AppGradientCard(
-          backgroundColor: AppColors.accentBlue,
-          borderColor: null,
+          backgroundColor: chrome.cardBackground,
+          borderColor: chrome.cardBorder,
+          padding: const EdgeInsets.all(14),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -169,28 +175,36 @@ class _FishDexPageState extends State<FishDexPage>
                   Text(
                     '$discovered / $total',
                     style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.9),
+                      color: chrome.mutedText,
                       fontWeight: FontWeight.w800,
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               ClipRRect(
                 borderRadius: BorderRadius.circular(999),
-                child: LinearProgressIndicator(
-                  value: progress,
-                  minHeight: 10,
-                  backgroundColor: Colors.black.withValues(alpha: 0.14),
-                  valueColor: const AlwaysStoppedAnimation(Colors.white),
+                child: Container(
+                  height: 7,
+                  color: chrome.cardBackgroundAlt,
+                  child: FractionallySizedBox(
+                    alignment: Alignment.centerLeft,
+                    widthFactor: progress,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: chrome.primaryGradient,
+                      ),
+                    ),
+                  ),
                 ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               Text(
                 '${(progress * 100).round()}% odkryte',
                 style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.82),
+                  color: chrome.mutedText,
                   fontWeight: FontWeight.w700,
+                  fontSize: 12,
                 ),
               ),
             ],
@@ -260,10 +274,6 @@ class _FishDexGridTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final opacity = item.caught ? 1.0 : 0.40;
-    final footerBg = item.caught
-        ? AppColors.accentBlue.withValues(alpha: 0.42)
-        : Colors.black.withValues(alpha: 0.2);
-
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -335,65 +345,81 @@ class _FishDexGridTile extends StatelessWidget {
                 left: 0,
                 right: 0,
                 bottom: 0,
-                child: Container(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-                  decoration: BoxDecoration(
-                    color: footerBg.withValues(alpha: 0.92),
-                    borderRadius: const BorderRadius.only(
-                      bottomLeft: Radius.circular(18),
-                      bottomRight: Radius.circular(18),
-                    ),
+                child: ClipRRect(
+                  borderRadius: const BorderRadius.only(
+                    bottomLeft: Radius.circular(18),
+                    bottomRight: Radius.circular(18),
                   ),
-                  child: Opacity(
-                    opacity: opacity,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          item.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w900,
-                            fontSize: 14,
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(
+                          alpha: item.caught ? 0.28 : 0.18,
+                        ),
+                        border: Border(
+                          top: BorderSide(
+                            color: Colors.white.withValues(alpha: 0.10),
                           ),
                         ),
-                        const SizedBox(height: 8),
-                        Row(
+                      ),
+                      child: Opacity(
+                        opacity: opacity,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Icon(
-                              Icons.straighten_rounded,
-                              size: 14,
-                              color: Colors.white,
-                            ),
-                            const SizedBox(width: 6),
                             Text(
-                              item.bestLengthCm == null ? '—' : '${item.bestLengthCm} cm',
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.92),
-                                fontWeight: FontWeight.w800,
-                                fontSize: 12,
+                              item.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w900,
+                                fontSize: 14,
                               ),
                             ),
-                            const SizedBox(width: 12),
-                            const Icon(
-                              Icons.scale_rounded,
-                              size: 14,
-                              color: Colors.white,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              item.bestWeightKg == null ? '—' : '${item.bestWeightKg} kg',
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.92),
-                                fontWeight: FontWeight.w800,
-                                fontSize: 12,
-                              ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                const Icon(
+                                  LucideIcons.ruler,
+                                  size: 14,
+                                  color: Colors.white,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  item.bestLengthCm == null
+                                      ? '—'
+                                      : '${item.bestLengthCm} cm',
+                                  style: TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.92),
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                const Icon(
+                                  LucideIcons.scale,
+                                  size: 14,
+                                  color: Colors.white,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  item.bestWeightKg == null
+                                      ? '—'
+                                      : '${item.bestWeightKg} kg',
+                                  style: TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.92),
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
@@ -411,12 +437,42 @@ const _species = <String>[
   'Szczupak',
   'Sandacz',
   'Karp',
+  'Amur',
   'Płoć',
+  'Wzdręga',
   'Leszcz',
+  'Krąp',
+  'Jaź',
   'Boleń',
   'Kleń',
+  'Brzana',
+  'Świnka',
+  'Jelec',
+  'Certa',
   'Sum',
   'Lin',
   'Karaś',
+  'Karaś srebrzysty',
   'Węgorz',
+  'Miętus',
+  'Pstrąg potokowy',
+  'Pstrąg tęczowy',
+  'Troć wędrowna',
+  'Łosoś',
+  'Głowacica',
+  'Sieja',
+  'Sielawa',
+  'Stynka',
+  'Ukleja',
+  'Kiełb',
+  'Koza',
+  'Różanka',
+  'Ciernik',
+  'Jazgarz',
+  'Głowacz',
+  'Tołpyga',
+  'Peluga',
+  'Jesiotr',
+  'Pstrąg źródlany',
+  'Szczupak amerykański',
 ];

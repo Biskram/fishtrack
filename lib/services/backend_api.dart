@@ -32,8 +32,7 @@ class BackendApi {
   static String _defaultBaseUrl() {
     const env = String.fromEnvironment('API_BASE_URL', defaultValue: '');
     if (env.trim().isNotEmpty) return env.trim();
-    if (Platform.isAndroid) return 'http://10.0.2.2:3001';
-    return 'http://localhost:3001';
+    return 'https://marion-achievement-advantages-val.trycloudflare.com';
   }
 
   static final BackendApi shared = BackendApi(baseUrl: _defaultBaseUrl());
@@ -43,8 +42,6 @@ class BackendApi {
 
   String? _accessToken;
   String? _refreshToken;
-  String _demoEmail = 'demo1@fishtrack.app';
-
   BackendApi({required this.baseUrl});
 
   // Configure client (avoid hanging refreshes / better UX under bad network).
@@ -55,8 +52,6 @@ class BackendApi {
 
   bool get isConfigured => baseUrl.trim().isNotEmpty;
   bool get isAuthed => (_accessToken?.isNotEmpty ?? false);
-  String get demoEmail => _demoEmail;
-
   Map<String, String> _headers({bool auth = false}) {
     final headers = <String, String>{
       HttpHeaders.contentTypeHeader: 'application/json',
@@ -83,6 +78,22 @@ class BackendApi {
       qp[entry.key] = v.toString();
     }
     return uri.replace(queryParameters: qp);
+  }
+
+  String _publicMediaUrl(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || !uri.hasScheme || uri.host.isEmpty) return trimmed;
+
+    final isTunnelUrl = uri.host.endsWith('.trycloudflare.com');
+    final isLocalUrl = uri.host == 'localhost' || uri.host == '127.0.0.1';
+    if (!uri.path.startsWith('/uploads/') || (!isTunnelUrl && !isLocalUrl)) {
+      return trimmed;
+    }
+
+    final base = Uri.tryParse(baseUrl);
+    if (base == null || !base.hasScheme || base.host.isEmpty) return trimmed;
+    return base.replace(path: uri.path, query: uri.query).toString();
   }
 
   Future<Map<String, dynamic>> _requestJson(
@@ -190,59 +201,85 @@ class BackendApi {
     }
   }
 
-  Future<void> login({required String email, required String password}) async {
+  Future<void> login({required String login, required String password}) async {
     final json = await _requestJson(
       'POST',
       '/api/auth/login',
-      body: {'email': email, 'password': password},
+      body: {'login': login, 'password': password},
       auth: false,
     );
     _accessToken = json['accessToken'] as String?;
     _refreshToken = json['refreshToken'] as String?;
   }
 
-  Future<void> useDemoAccount(String email) async {
-    _demoEmail = email.trim();
-    _accessToken = null;
-    _refreshToken = null;
+  Future<String> uploadCatchPhoto(
+    String filePath, {
+    bool allowRefresh = true,
+  }) async {
     await ensureDemoAuth();
-  }
+    final req = await _client.openUrl('POST', _uri('/api/uploads/catch-photo'));
+    req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+    req.headers.set(HttpHeaders.contentTypeHeader, _imageContentType(filePath));
+    req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_accessToken');
+    await req.addStream(File(filePath).openRead());
 
-  Future<void> ensureDemoAuth() async {
-    if (isAuthed) return;
-    final email = _demoEmail.trim().isEmpty
-        ? 'demo1@fishtrack.app'
-        : _demoEmail.trim();
-    const password = 'password123';
+    final resp = await req.close();
+    final text = await resp.transform(utf8.decoder).join();
+    final dynamic decoded = text.isEmpty ? null : jsonDecode(text);
 
-    try {
-      await login(email: email, password: password);
-      return;
-    } catch (_) {
-      // Try register if demo user doesn't exist yet.
+    if (resp.statusCode == 401 && allowRefresh && _refreshToken != null) {
+      final refreshed = await _refresh();
+      if (refreshed) return uploadCatchPhoto(filePath, allowRefresh: false);
     }
 
-    final json = await _requestJson(
-      'POST',
-      '/api/auth/register',
-      body: {
-        'email': email,
-        'username': 'Wędkarz#${DateTime.now().millisecondsSinceEpoch % 1000}',
-        'password': password,
-      },
-      auth: false,
-    );
-    _accessToken = json['accessToken'] as String?;
-    _refreshToken = json['refreshToken'] as String?;
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw HttpException('HTTP ${resp.statusCode}: $decoded');
+    }
+
+    final url = decoded is Map<String, dynamic> ? decoded['url'] : null;
+    if (url is String && url.trim().isNotEmpty) return url;
+    throw const HttpException('Upload response has no photo URL');
+  }
+
+  String _imageContentType(String path) {
+    final lower = path.toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.heic')) return 'image/heic';
+    if (lower.endsWith('.heif')) return 'image/heif';
+    return 'image/jpeg';
   }
 
   Future<void> processPendingPublications() async {
-    await ensureDemoAuth();
+    if (!isAuthed) return;
     try {
       await _requestJson('POST', '/api/me/process-pending', auth: true);
     } catch (_) {
       // ignore
     }
+  }
+
+  Future<void> ensureDemoAuth() async {
+    if (isAuthed) return;
+    throw StateError('Not authenticated');
+  }
+
+  Future<void> logout() async {
+    final refreshToken = _refreshToken;
+    if (refreshToken != null && refreshToken.trim().isNotEmpty) {
+      try {
+        await _requestJson(
+          'POST',
+          '/api/auth/logout',
+          body: {'refreshToken': refreshToken},
+          auth: false,
+          allowRefresh: false,
+        );
+      } catch (_) {
+        // ignore
+      }
+    }
+    _accessToken = null;
+    _refreshToken = null;
   }
 
   Future<Map<String, dynamic>> quickCatch({
@@ -525,10 +562,7 @@ class BackendApi {
     return _requestJson(
       'GET',
       '/api/forecast',
-      query: {
-        'spotId': spotId,
-        if (dayParam != null) 'day': dayParam,
-      },
+      query: {'spotId': spotId, if (dayParam != null) 'day': dayParam},
     );
   }
 
@@ -757,7 +791,7 @@ class BackendApi {
               hydroFeatureId: p['hydroFeatureId'] as String?,
               spotName: p['spotName'] as String,
               likes: (p['likes'] as num).toInt(),
-              imageUrl: p['imageUrl'] as String,
+              imageUrl: _publicMediaUrl(p['imageUrl'] as String),
               timeLabel: p['timeLabel'] as String? ?? 'Ostatnio',
               lat: (p['lat'] as num).toDouble(),
               lng: (p['lng'] as num).toDouble(),
@@ -771,7 +805,7 @@ class BackendApi {
               user: p['user'] as String,
               fish: p['fish'] as String,
               likes: (p['likes'] as num).toInt(),
-              imageUrl: p['imageUrl'] as String,
+              imageUrl: _publicMediaUrl(p['imageUrl'] as String),
             ),
           )
           .toList(growable: false),
@@ -820,8 +854,8 @@ class BackendApi {
     final recent = (json['recentPosts'] as List<dynamic>)
         .cast<Map<String, dynamic>>();
     final ratingJson = (json['rating'] as Map<String, dynamic>?) ?? const {};
-    final ratingAvgJson =
-        (ratingJson['avg'] as Map<String, dynamic>?)?.cast<String, dynamic>();
+    final ratingAvgJson = (ratingJson['avg'] as Map<String, dynamic>?)
+        ?.cast<String, dynamic>();
     final ratingAvg = ratingAvgJson == null
         ? null
         : SpotRatingAverages.fromJson(ratingAvgJson).overall;
@@ -843,7 +877,7 @@ class BackendApi {
               spotName: spot['name'] as String,
               hydroFeatureId: null,
               likes: (p['likes'] as num).toInt(),
-              imageUrl: p['photoUrl'] as String,
+              imageUrl: _publicMediaUrl(p['photoUrl'] as String),
               timeLabel: _timeLabelFrom(
                 DateTime.parse(p['createdAt'] as String),
               ),
@@ -897,7 +931,7 @@ class BackendApi {
             spotName: p['spotName'] as String,
             hydroFeatureId: p['hydroFeatureId'] as String?,
             likes: (p['likes'] as num).toInt(),
-            imageUrl: p['photoUrl'] as String,
+            imageUrl: _publicMediaUrl(p['photoUrl'] as String),
             timeLabel: _timeLabelFrom(createdAt),
             lat: (p['lat'] as num).toDouble(),
             lng: (p['lng'] as num).toDouble(),
@@ -906,6 +940,7 @@ class BackendApi {
             baitType: p['baitType'] as String?,
             baitColor: p['baitColor'] as String?,
             method: p['method'] as String?,
+            likedByMe: (p['likedByMe'] as bool?) ?? false,
           );
         })
         .toList(growable: false);
@@ -977,9 +1012,7 @@ class BackendApi {
     );
     final items = (json['items'] as List<dynamic>? ?? const [])
         .cast<Map<String, dynamic>>();
-    return items
-        .map(PublicUserSummary.fromJson)
-        .toList(growable: false);
+    return items.map(PublicUserSummary.fromJson).toList(growable: false);
   }
 
   Future<void> followUser({required String userId}) async {

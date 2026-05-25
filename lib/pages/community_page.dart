@@ -8,14 +8,15 @@ import 'package:share_plus/share_plus.dart';
 import '../models/feed_post.dart';
 import '../services/api_service.dart';
 import '../services/app_state.dart';
+import '../services/app_shell_actions.dart';
 import '../services/location_service.dart';
 import '../utils/app_config.dart';
 import '../utils/constants.dart';
 import '../utils/helpers.dart';
+import '../ui/app_theme.dart';
 import '../widgets/post_tile.dart';
 import '../widgets/app_toast.dart';
 import '../widgets/app_gradient_button.dart';
-import 'spot_community_page.dart';
 import 'fish_post_info_page.dart';
 
 class CommunityPage extends StatefulWidget {
@@ -41,6 +42,7 @@ class CommunityPageState extends State<CommunityPage> {
   bool _loadingMore = false;
   String? _error;
   final Map<String, int> _extraLikes = {};
+  final Map<String, bool> _likeOverrides = {};
   (double, double)? _localCenter;
   (double, double)? _userPos;
   String? _pendingJumpPostId;
@@ -59,7 +61,8 @@ class CommunityPageState extends State<CommunityPage> {
           final likes = p.likes + (_extraLikes[p.id] ?? 0);
           return likes >= minLikes;
         }).toList(growable: false);
-    return items;
+    if (items.isNotEmpty || _popularRaw.isEmpty) return items;
+    return _popularRaw;
   }
 
   Future<void> _loadInitial() async {
@@ -182,10 +185,11 @@ class CommunityPageState extends State<CommunityPage> {
 
   Future<void> _like(FeedPost post) async {
     final app = AppStateScope.of(context);
-    final wasLiked = app.isPostLiked(post.id);
+    final previousOverride = _likeOverrides[post.id];
+    final wasLiked = previousOverride ?? (post.likedByMe || app.isPostLiked(post.id));
 
-    app.toggleLikeLocal(post);
     setState(() {
+      _likeOverrides[post.id] = !wasLiked;
       if (!wasLiked) {
         _extraLikes.update(post.id, (v) => v + 1, ifAbsent: () => 1);
       } else {
@@ -199,35 +203,33 @@ class CommunityPageState extends State<CommunityPage> {
 
     try {
       await _api.toggleLike(postId: post.id, like: !wasLiked);
-    } catch (_) {}
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        if (previousOverride == null) {
+          _likeOverrides.remove(post.id);
+        } else {
+          _likeOverrides[post.id] = previousOverride;
+        }
+        if (!wasLiked) {
+          _extraLikes.update(
+            post.id,
+            (v) => (v - 1).clamp(0, 1 << 30),
+            ifAbsent: () => 0,
+          );
+        } else {
+          _extraLikes.update(post.id, (v) => v + 1, ifAbsent: () => 1);
+        }
+      });
+    }
   }
 
-  Future<void> _openComments(FeedPost post) async {
-    final controller = TextEditingController();
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: AppColors.surface,
-      showDragHandle: true,
-      builder: (context) {
-        return _CommentsSheet(
-          api: _api,
-          postId: post.id,
-          controller: controller,
-        );
-      },
-    );
-    controller.dispose();
-  }
-
-  void _openSpotCommunity(FeedPost post) {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => SpotCommunityPage(
-          spotId: post.spotId,
-          spotName: post.spotName,
-          hydroFeatureId: post.hydroFeatureId,
-        ),
-      ),
+  void _openSpotOnMap(FeedPost post) {
+    AppShellActions.openMap?.call(
+      waterName: post.spotName,
+      lat: post.lat,
+      lng: post.lng,
+      searchMode: false,
     );
   }
 
@@ -238,7 +240,7 @@ class CommunityPageState extends State<CommunityPage> {
           post: post,
           onOpenSpot: () {
             Navigator.of(context).pop();
-            _openSpotCommunity(post);
+            _openSpotOnMap(post);
           },
         ),
       ),
@@ -250,16 +252,23 @@ class CommunityPageState extends State<CommunityPage> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) {
+        final chrome = context.chrome;
         return AlertDialog(
+          backgroundColor: chrome.cardBackgroundAlt,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+            side: BorderSide(color: chrome.cardBorder),
+          ),
           title: const Text('Zgłosić post?'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text('Powód (opcjonalnie):'),
+              const Text('Powód jest opcjonalny. Zgłoszenie trafi do moderacji.'),
               const SizedBox(height: 10),
               TextField(
                 controller: reason,
                 maxLength: 200,
+                style: const TextStyle(color: Colors.white),
                 decoration: const InputDecoration(
                   hintText: 'np. spam, nieprawdziwe zdjęcie…',
                 ),
@@ -495,12 +504,12 @@ class CommunityPageState extends State<CommunityPage> {
               mode: PostTileMode.reels,
               likesOverride: likes,
               userPos: userPos,
-              liked: app.isPostLiked(post.id),
+              liked: _likeOverrides[post.id] ??
+                  (post.likedByMe || app.isPostLiked(post.id)),
               onLike: () => _like(post),
-              onComment: () => _openComments(post),
               onReport: () => _report(post),
               onShare: () => _share(post),
-              onOpenSpot: () => _openSpotCommunity(post),
+              onOpenSpot: () => _openSpotOnMap(post),
               onOpenFishInfo: () => _openFishInfo(post),
             );
           },
@@ -604,148 +613,6 @@ class _ScopePill extends StatelessWidget {
             fontWeight: FontWeight.w800,
             letterSpacing: 0.2,
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _CommentsSheet extends StatefulWidget {
-  final ApiService api;
-  final String postId;
-  final TextEditingController controller;
-
-  const _CommentsSheet({
-    required this.api,
-    required this.postId,
-    required this.controller,
-  });
-
-  @override
-  State<_CommentsSheet> createState() => _CommentsSheetState();
-}
-
-class _CommentsSheetState extends State<_CommentsSheet> {
-  late Future<List<Map<String, dynamic>>> _future;
-  bool _sending = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _future = widget.api.getComments(postId: widget.postId);
-  }
-
-  Future<void> _send() async {
-    final text = widget.controller.text.trim();
-    if (text.isEmpty) return;
-    setState(() => _sending = true);
-    try {
-      await widget.api.addComment(postId: widget.postId, text: text);
-      if (!mounted) return;
-      widget.controller.clear();
-      setState(() {
-        _future = widget.api.getComments(postId: widget.postId);
-      });
-    } finally {
-      if (mounted) setState(() => _sending = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Komentarze', style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: widget.controller,
-                    decoration: InputDecoration(
-                      hintText: 'Napisz komentarz…',
-                      filled: true,
-                      fillColor: AppColors.surface2,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        borderSide: const BorderSide(
-                          color: AppColors.divider,
-                          width: 1,
-                        ),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        borderSide: const BorderSide(
-                          color: AppColors.divider,
-                          width: 1,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                AppGradientButton(
-                  onPressed: _sending ? null : _send,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 12,
-                  ),
-                  child: _sending
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Text('Wyślij'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Flexible(
-              child: FutureBuilder<List<Map<String, dynamic>>>(
-                future: _future,
-                builder: (context, snapshot) {
-                  if (snapshot.connectionState == ConnectionState.waiting) {
-                    return const Center(child: CircularProgressIndicator());
-                  }
-                  if (snapshot.hasError) {
-                    return const Text(
-                      'Nie udało się pobrać komentarzy.',
-                      style: TextStyle(color: AppColors.textSecondary),
-                    );
-                  }
-                  final comments =
-                      snapshot.data ?? const <Map<String, dynamic>>[];
-                  if (comments.isEmpty) {
-                    return const Text(
-                      'Brak komentarzy.',
-                      style: TextStyle(color: AppColors.textSecondary),
-                    );
-                  }
-                  return ListView.separated(
-                    shrinkWrap: true,
-                    itemCount: comments.length,
-                    separatorBuilder: (_, __) => const Divider(),
-                    itemBuilder: (context, i) {
-                      final c = comments[i];
-                      final username =
-                          (c['username'] as String?) ?? 'Użytkownik';
-                      final text = (c['text'] as String?) ?? '';
-                      return Text(
-                        '• $username: $text',
-                        style: const TextStyle(color: AppColors.textSecondary),
-                      );
-                    },
-                  );
-                },
-              ),
-            ),
-          ],
         ),
       ),
     );

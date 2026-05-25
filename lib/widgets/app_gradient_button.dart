@@ -20,27 +20,28 @@ class AppGradientButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     final disabled = onPressed == null;
     return Material(
       color: Colors.transparent,
       borderRadius: borderRadius,
       child: Ink(
         decoration: BoxDecoration(
-          gradient: disabled ? null : gradient,
+          gradient: disabled ? null : (gradient == AppGradients.primary ? chrome.primaryGradient : gradient),
           color: disabled
-              ? Theme.of(context).colorScheme.surfaceContainerHighest
+              ? chrome.cardBackgroundAlt
               : null,
           borderRadius: borderRadius,
           border: Border.all(
             color: disabled
-                ? Colors.white.withValues(alpha: 0.08)
-                : Colors.white.withValues(alpha: 0.12),
+                ? chrome.cardBorder.withValues(alpha: 0.6)
+                : Colors.white.withValues(alpha: 0.18),
           ),
           boxShadow: disabled
               ? const []
               : [
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.35),
+                    color: chrome.favoriteSpotShadow.withValues(alpha: 0.55),
                     blurRadius: 18,
                     offset: const Offset(0, 10),
                   ),

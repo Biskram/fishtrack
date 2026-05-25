@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_flutter/lucide_flutter.dart';
 
-import '../utils/constants.dart';
 import '../services/app_state.dart';
 import '../services/app_shell_actions.dart';
+import '../ui/app_theme.dart';
 import 'catch_page.dart';
 import 'community_page.dart';
 import 'history_hub_page.dart';
@@ -10,13 +11,18 @@ import 'home_page.dart';
 import 'map_page.dart';
 import 'profile_page.dart';
 import 'notifications_page.dart';
-import 'friends_page.dart';
 import '../widgets/app_bottom_nav.dart';
 import '../widgets/app_toast.dart';
 
 class AppShellScope extends InheritedWidget {
   final void Function({String? postId}) openFeed;
-  final void Function({String? waterName, double? lat, double? lng}) openMap;
+  final void Function({
+    String? waterName,
+    double? lat,
+    double? lng,
+    bool searchMode,
+  })
+  openMap;
 
   const AppShellScope({
     required this.openFeed,
@@ -33,11 +39,17 @@ class AppShellScope extends InheritedWidget {
     return AppShellScope(
       openFeed: ({String? postId}) =>
           AppShellActions.openFeed?.call(postId: postId),
-      openMap: ({String? waterName, double? lat, double? lng}) =>
-          AppShellActions.openMap?.call(
+      openMap:
+          ({
+            String? waterName,
+            double? lat,
+            double? lng,
+            bool searchMode = false,
+          }) => AppShellActions.openMap?.call(
             waterName: waterName,
             lat: lat,
             lng: lng,
+            searchMode: searchMode,
           ),
       child: const SizedBox.shrink(),
     );
@@ -58,6 +70,7 @@ class AppShellPage extends StatefulWidget {
 
 class _AppShellPageState extends State<AppShellPage> {
   int _index = 0;
+  bool _shellTopBarVisible = true;
   final GlobalKey<CommunityPageState> _communityKey =
       GlobalKey<CommunityPageState>();
   final GlobalKey<MapPageState> _mapKey = GlobalKey<MapPageState>();
@@ -67,7 +80,6 @@ class _AppShellPageState extends State<AppShellPage> {
     'Dodaj rybę',
     'Historia',
     'Społeczność',
-    'Znajomi',
   ];
 
   late final List<Widget?> _tabs;
@@ -76,36 +88,48 @@ class _AppShellPageState extends State<AppShellPage> {
   @override
   void initState() {
     super.initState();
-    _index = widget.initialIndex.clamp(0, 4);
-    _tabs = List<Widget?>.filled(5, null);
+    _index = widget.initialIndex.clamp(0, 3);
+    _tabs = List<Widget?>.filled(4, null);
     _tabBuilders = <Widget Function()>[
       () => const HomePage(),
       () => const CatchPage(),
       () => const HistoryHubPage(),
       () => CommunityPage(key: _communityKey),
-      () => const FriendsPage(),
     ];
     _ensureTabBuilt(_index);
 
     AppShellActions.openFeed = openFeed;
     AppShellActions.openMap = openMap;
     AppShellActions.openHome = openHome;
-    AppShellActions.overlayContext = context;
-    AppShellActions.showCatchSavedOverlay = ({
-      required String title,
-      required String message,
-      required String asset,
-      Duration duration = const Duration(seconds: 5),
-    }) {
-      return showCenterOverlay(
-        context,
-        title: title,
-        message: message,
-        asset: asset,
-        duration: duration,
-        showCloseButton: false,
-      );
+    AppShellActions.openProfile = _openProfile;
+    AppShellActions.openNotifications = () async {
+      final app = AppStateScope.of(context);
+      await _openNotifications();
+      if (!mounted) return;
+      await app.refreshNotifications();
     };
+    AppShellActions.overlayContext = context;
+    AppShellActions.setShellTopBarVisible = (visible) {
+      if (!mounted) return;
+      if (_shellTopBarVisible == visible) return;
+      setState(() => _shellTopBarVisible = visible);
+    };
+    AppShellActions.showCatchSavedOverlay =
+        ({
+          required String title,
+          required String message,
+          required String asset,
+          Duration duration = const Duration(seconds: 5),
+        }) {
+          return showCenterOverlay(
+            context,
+            title: title,
+            message: message,
+            asset: asset,
+            duration: duration,
+            showCloseButton: false,
+          );
+        };
   }
 
   @override
@@ -113,6 +137,11 @@ class _AppShellPageState extends State<AppShellPage> {
     if (AppShellActions.openFeed == openFeed) AppShellActions.openFeed = null;
     if (AppShellActions.openMap == openMap) AppShellActions.openMap = null;
     if (AppShellActions.openHome == openHome) AppShellActions.openHome = null;
+    if (AppShellActions.openProfile == _openProfile) {
+      AppShellActions.openProfile = null;
+    }
+    AppShellActions.openNotifications = null;
+    AppShellActions.setShellTopBarVisible = null;
     if (AppShellActions.overlayContext == context) {
       AppShellActions.overlayContext = null;
     }
@@ -145,24 +174,45 @@ class _AppShellPageState extends State<AppShellPage> {
     });
   }
 
-  void openMap({String? waterName, double? lat, double? lng}) {
+  void openMap({
+    String? waterName,
+    double? lat,
+    double? lng,
+    bool searchMode = false,
+  }) {
     Navigator.of(
       context,
     ).push(MaterialPageRoute<void>(builder: (_) => MapPage(key: _mapKey)));
-    if (waterName == null || lat == null || lng == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (searchMode) {
+        _mapKey.currentState?.openSearchMode();
+        return;
+      }
+      if (waterName == null || lat == null || lng == null) return;
       _mapKey.currentState?.focusOnWater(name: waterName, lat: lat, lng: lng);
     });
   }
 
   void openHome() {
     _ensureTabBuilt(0);
-    setState(() => _index = 0);
+    setState(() {
+      _index = 0;
+      _shellTopBarVisible = true;
+    });
+  }
+
+  void _setIndex(int value) {
+    setState(() {
+      _ensureTabBuilt(value);
+      _index = value;
+      _shellTopBarVisible = true;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final state = AppStateScope.of(context);
+    final chrome = context.chrome;
     if (!state.ready) {
       return const Scaffold(
         body: SafeArea(child: Center(child: CircularProgressIndicator())),
@@ -171,67 +221,44 @@ class _AppShellPageState extends State<AppShellPage> {
 
     final active = false;
 
+    final showShellAppBar = _index != 0 && (_index != 2 || _shellTopBarVisible);
+
     return AppShellScope(
       openFeed: openFeed,
       openMap: openMap,
       child: Scaffold(
-        appBar: AppBar(
-          title: Text(_titles[_index]),
-          actions: [
-            IconButton(
-              tooltip: 'Powiadomienia',
-              icon: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  const Icon(Icons.notifications_none),
-                  if (state.unreadNotifications > 0)
-                    Positioned(
-                      right: -2,
-                      top: -2,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.redAccent,
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                            color: AppColors.background,
-                            width: 2,
-                          ),
-                        ),
-                        child: Text(
-                          state.unreadNotifications > 99
-                              ? '99+'
-                              : '${state.unreadNotifications}',
-                          style: const TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              onPressed: () async {
-                final app = AppStateScope.of(context);
-                await _openNotifications();
-                if (!mounted) return;
-                await app.refreshNotifications();
-              },
-            ),
-            IconButton(
-              tooltip: 'Profil',
-              icon: const Icon(Icons.person_outline),
-              onPressed: _openProfile,
-            ),
-            const SizedBox(width: 4),
-          ],
-        ),
+        backgroundColor: chrome.shellBackground,
         body: SafeArea(
           child: Column(
             children: [
+              if (_index != 0)
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 240),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: showShellAppBar
+                      ? Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                          child: AnimatedOpacity(
+                            duration: const Duration(milliseconds: 180),
+                            curve: Curves.easeOutCubic,
+                            opacity: showShellAppBar ? 1 : 0,
+                            child: _ShellTopBar(
+                              title: _titles[_index],
+                              unreadNotifications: state.unreadNotifications,
+                              chrome: chrome,
+                              onOpenNotifications: () async {
+                                final app = AppStateScope.of(context);
+                                await _openNotifications();
+                                if (!mounted) return;
+                                await app.refreshNotifications();
+                              },
+                              onOpenProfile: _openProfile,
+                            ),
+                          ),
+                        )
+                      : const SizedBox.shrink(),
+                ),
               if (!state.backendOnline)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
@@ -276,39 +303,167 @@ class _AppShellPageState extends State<AppShellPage> {
         ),
         bottomNavigationBar: AppBottomNav(
           currentIndex: _index,
-          onTap: (value) {
-            setState(() {
-              _ensureTabBuilt(value);
-              _index = value;
-            });
-          },
+          onTap: _setIndex,
           items: [
             const AppBottomNavItem(
-              icon: Icons.home_outlined,
-              activeIcon: Icons.home,
+              icon: LucideIcons.house,
+              activeIcon: LucideIcons.house,
               label: 'Home',
             ),
             AppBottomNavItem(
-              icon: Icons.add_circle_outline,
-              activeIcon: Icons.add_circle,
+              icon: LucideIcons.circlePlus,
+              activeIcon: LucideIcons.circlePlus,
               label: 'Dodaj',
               showDot: active,
             ),
             const AppBottomNavItem(
-              icon: Icons.library_books_outlined,
-              activeIcon: Icons.library_books,
+              icon: LucideIcons.scrollText,
+              activeIcon: LucideIcons.scrollText,
               label: 'Historia',
             ),
             const AppBottomNavItem(
-              icon: Icons.people_outline,
-              activeIcon: Icons.people,
+              icon: LucideIcons.users,
+              activeIcon: LucideIcons.users,
               label: 'Społeczność',
             ),
-            const AppBottomNavItem(
-              icon: Icons.group_outlined,
-              activeIcon: Icons.group,
-              label: 'Znajomi',
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ShellTopBar extends StatelessWidget {
+  final String title;
+  final int unreadNotifications;
+  final AppChromeTheme chrome;
+  final Future<void> Function() onOpenNotifications;
+  final VoidCallback onOpenProfile;
+
+  const _ShellTopBar({
+    required this.title,
+    required this.unreadNotifications,
+    required this.chrome,
+    required this.onOpenNotifications,
+    required this.onOpenProfile,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 56,
+      padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+      decoration: BoxDecoration(
+        color: chrome.appBarBackground,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: chrome.appBarBorder),
+        boxShadow: [
+          BoxShadow(
+            color: chrome.favoriteSpotShadow.withValues(alpha: 0.22),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              title,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                color: Colors.white,
+                fontWeight: FontWeight.w900,
+              ),
             ),
+          ),
+          _ShellTopIconButton(
+            icon: LucideIcons.bell,
+            badge: unreadNotifications > 0
+                ? (unreadNotifications > 99 ? '99+' : '$unreadNotifications')
+                : null,
+            chrome: chrome,
+            onTap: () {
+              onOpenNotifications();
+            },
+          ),
+          const SizedBox(width: 6),
+          _ShellTopIconButton(
+            icon: LucideIcons.user,
+            chrome: chrome,
+            onTap: onOpenProfile,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ShellTopIconButton extends StatelessWidget {
+  final IconData icon;
+  final String? badge;
+  final AppChromeTheme chrome;
+  final VoidCallback onTap;
+
+  const _ShellTopIconButton({
+    required this.icon,
+    required this.chrome,
+    required this.onTap,
+    this.badge,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          gradient: chrome.primaryGradient,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
+          boxShadow: [
+            BoxShadow(
+              color: chrome.favoriteSpotShadow.withValues(alpha: 0.32),
+              blurRadius: 12,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        child: Stack(
+          clipBehavior: Clip.none,
+          alignment: Alignment.center,
+          children: [
+            Icon(icon, color: Colors.white, size: 20),
+            if (badge != null)
+              Positioned(
+                top: -4,
+                right: -4,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 1.5,
+                  ),
+                  decoration: BoxDecoration(
+                    gradient: chrome.primaryGradient,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: chrome.appBarBackground,
+                      width: 2,
+                    ),
+                  ),
+                  child: Text(
+                    badge!,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 9,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
       ),

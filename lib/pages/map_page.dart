@@ -1,4 +1,4 @@
-// ignore_for_file: unused_element
+// ignore_for_file: unused_element, unused_field
 
 import 'dart:async';
 import 'dart:math';
@@ -7,11 +7,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:lucide_flutter/lucide_flutter.dart';
 
 import '../models/hydro_feature.dart';
 import '../models/hydro_name_item.dart';
 import '../models/saved_water.dart';
 import '../services/api_service.dart';
+import '../services/app_state.dart';
 import '../services/location_service.dart';
 import '../ui/app_theme.dart';
 import '../utils/constants.dart';
@@ -20,6 +22,9 @@ import '../utils/tile_sources.dart';
 import '../widgets/app_toast.dart';
 import '../widgets/app_gradient_button.dart';
 import 'forecast_page.dart';
+import 'spot_community_page.dart';
+
+const TextScaler _mapHudTextScaler = TextScaler.noScaling;
 
 class MapPage extends StatefulWidget {
   const MapPage({super.key});
@@ -31,6 +36,7 @@ class MapPage extends StatefulWidget {
 class MapPageState extends State<MapPage> {
   final ApiService _api = ApiService();
   final LocationService _location = const LocationService();
+  final TextEditingController _mapSearchController = TextEditingController();
 
   final MapController _controller = MapController();
   LatLng? _userLatLng;
@@ -46,6 +52,7 @@ class MapPageState extends State<MapPage> {
   Timer? _contoursDebounce;
   Timer? _animateTimer;
   String? _lastContoursKey;
+  bool _contoursLoading = false;
   Map<String, HydroFeature> _hydroById = const <String, HydroFeature>{};
   Map<String, List<HydroFeature>> _hydroByName =
       const <String, List<HydroFeature>>{};
@@ -58,6 +65,13 @@ class MapPageState extends State<MapPage> {
   String? _infoSubtitle;
   String? _infoSpotId;
   String? _infoHydroId;
+  bool _searchMode = false;
+  bool _searchLoading = false;
+  String? _searchError;
+  int _searchRequestSeq = 0;
+  Timer? _mapSearchDebounce;
+  List<HydroNameItem> _searchCandidates = const <HydroNameItem>[];
+  String? _selectedSearchCandidateKey;
 
   String? _spotIdForName(String name) {
     for (final w in _myWaters) {
@@ -79,15 +93,16 @@ class MapPageState extends State<MapPage> {
     required double lng,
   }) {
     if (!mounted) return;
-    setState(() {
-      _infoVisible = true;
-      _infoName = name;
-      _infoSubtitle = 'Ładowanie konturów…';
-      _infoSpotId = _spotIdForName(name);
-      _infoHydroId = null;
-    });
+    if (_infoVisible) {
+      setState(() {
+        _infoVisible = false;
+        _infoName = null;
+        _infoSubtitle = null;
+        _infoSpotId = null;
+        _infoHydroId = null;
+      });
+    }
     _animateTo(LatLng(lat, lng), max(_zoom, 12.8));
-    _scheduleContoursLoad(_controller.camera);
   }
 
   void _animateTo(LatLng targetCenter, double targetZoom) {
@@ -123,6 +138,7 @@ class MapPageState extends State<MapPage> {
   @override
   void initState() {
     super.initState();
+    _mapSearchController.addListener(_onMapSearchChanged);
     _loadUserLocation();
     unawaited(_loadMyWaters());
   }
@@ -131,6 +147,8 @@ class MapPageState extends State<MapPage> {
   void dispose() {
     _contoursDebounce?.cancel();
     _animateTimer?.cancel();
+    _mapSearchDebounce?.cancel();
+    _mapSearchController.dispose();
     super.dispose();
   }
 
@@ -144,6 +162,10 @@ class MapPageState extends State<MapPage> {
   }
 
   LatLng? get _activeUserLatLng => _testMode ? _testLatLng : _userLatLng;
+
+  void _markMyWatersChanged() {
+    AppStateScope.of(context).markSavedWatersChanged();
+  }
 
   void _setTestLatLng(LatLng value) {
     setState(() => _testLatLng = value);
@@ -164,6 +186,207 @@ class MapPageState extends State<MapPage> {
     _controller.move(pos, 11.5);
   }
 
+  void _onMapSearchChanged() {
+    _mapSearchDebounce?.cancel();
+    _mapSearchDebounce = Timer(
+      const Duration(milliseconds: 260),
+      _runMapSearch,
+    );
+  }
+
+  void _openMapSearch() {
+    setState(() {
+      _searchMode = true;
+      _searchError = null;
+      _searchCandidates = const <HydroNameItem>[];
+      _infoVisible = false;
+    });
+    _mapSearchController.clear();
+  }
+
+  void openSearchMode() {
+    if (_searchMode) return;
+    _openMapSearch();
+  }
+
+  void _closeMapSearch() {
+    setState(() {
+      _searchMode = false;
+      _searchLoading = false;
+      _searchError = null;
+      _searchCandidates = const <HydroNameItem>[];
+    });
+    _mapSearchController.clear();
+  }
+
+  Future<void> _runMapSearch() async {
+    final query = _mapSearchController.text.trim();
+    final seq = ++_searchRequestSeq;
+    if (query.length < 2) {
+      if (!mounted) return;
+      setState(() {
+        _searchLoading = false;
+        _searchError = null;
+        _searchCandidates = const <HydroNameItem>[];
+      });
+      return;
+    }
+    setState(() {
+      _searchLoading = true;
+      _searchError = null;
+    });
+    try {
+      final items = await _api.searchHydroNames(query: query, limit: 16);
+      if (!mounted || seq != _searchRequestSeq) return;
+      setState(() {
+        _searchLoading = false;
+        _searchCandidates = items;
+      });
+      if (items.isNotEmpty) {
+        _fitMapToSearchCandidates(items);
+      }
+    } catch (_) {
+      if (!mounted || seq != _searchRequestSeq) return;
+      setState(() {
+        _searchLoading = false;
+        _searchError = 'Nie udało się wyszukać miejscówek.';
+        _searchCandidates = const <HydroNameItem>[];
+      });
+    }
+  }
+
+  Future<void> _addMapCandidate(HydroNameItem item) async {
+    try {
+      final list = await _api.addMyWater(
+        name: item.name,
+        centroidLat: item.centroidLat,
+        centroidLng: item.centroidLng,
+        hydroFeatureId: item.hydroFeatureId,
+        isPrivate: false,
+      );
+      if (!mounted) return;
+      setState(() {
+        _myWaters = list;
+      });
+      _markMyWatersChanged();
+      _closeMapSearch();
+      _animateTo(LatLng(item.centroidLat, item.centroidLng), max(_zoom, 12.6));
+    } catch (_) {
+      if (!mounted) return;
+      showAppToast(
+        context,
+        icon: AppToastIcon.error,
+        message: 'Nie udało się dodać miejscówki.',
+      );
+    }
+  }
+
+  void _fitMapToSearchCandidates(List<HydroNameItem> items) {
+    if (items.isEmpty) return;
+    if (items.length == 1) {
+      final first = items.first;
+      _animateTo(LatLng(first.centroidLat, first.centroidLng), max(_zoom, 8.8));
+      return;
+    }
+    final points = items
+        .map((item) => LatLng(item.centroidLat, item.centroidLng))
+        .toList(growable: false);
+    final bounds = LatLngBounds.fromPoints(points);
+    final fit = CameraFit.bounds(
+      bounds: bounds,
+      padding: const EdgeInsets.fromLTRB(44, 44, 96, 132),
+      maxZoom: 11.2,
+    );
+    final fitted = fit.fit(_controller.camera);
+    _animateTo(fitted.center, fitted.zoom);
+  }
+
+  int _activityScoreForWater(SavedWater water) {
+    final seed = water.nameKey.codeUnits.fold<int>(0, (sum, ch) => sum + ch);
+    return 48 + (seed % 45);
+  }
+
+  bool _isRecommendedWater(SavedWater water) =>
+      _activityScoreForWater(water) >= 74;
+
+  SavedWater? _topActivityWater() {
+    if (_myWaters.isEmpty) return null;
+    final sorted = [..._myWaters]
+      ..sort(
+        (a, b) =>
+            _activityScoreForWater(b).compareTo(_activityScoreForWater(a)),
+      );
+    return sorted.first;
+  }
+
+  void _showSavedWater(SavedWater water) {
+    setState(() {
+      _infoVisible = true;
+      _infoName = water.name;
+      _infoSubtitle = '';
+      _infoSpotId = water.spotId;
+      _infoHydroId = water.hydroFeatureId;
+    });
+    _animateTo(LatLng(water.centroidLat, water.centroidLng), max(_zoom, 12.8));
+  }
+
+  int? _activeInfoScore() {
+    final spotId = _infoSpotId;
+    if (spotId == null) return null;
+    for (final water in _myWaters) {
+      if (water.spotId == spotId) return _activityScoreForWater(water);
+    }
+    return null;
+  }
+
+  List<Marker> _buildSavedWaterMarkers() {
+    return _myWaters
+        .map((water) {
+          final point = LatLng(water.centroidLat, water.centroidLng);
+          final score = _activityScoreForWater(water);
+          return Marker(
+            width: 134,
+            height: 74,
+            point: point,
+            alignment: Alignment.topCenter,
+            child: GestureDetector(
+              onTap: () => _showSavedWater(water),
+              child: _SavedWaterMarker(
+                name: water.name,
+                activity: score,
+                recommended: _isRecommendedWater(water),
+                selected: _infoVisible && _infoSpotId == water.spotId,
+              ),
+            ),
+          );
+        })
+        .toList(growable: false);
+  }
+
+  List<Marker> _buildSearchCandidateMarkers() {
+    if (!_searchMode || _searchCandidates.isEmpty) return const <Marker>[];
+    final savedKeys = _myWaters.map((w) => w.nameKey).toSet();
+    return _searchCandidates
+        .map((item) {
+          final alreadySaved = savedKeys.contains(item.nameKey);
+          return Marker(
+            width: 188,
+            height: 90,
+            point: LatLng(item.centroidLat, item.centroidLng),
+            alignment: Alignment.topCenter,
+            child: GestureDetector(
+              onTap: alreadySaved ? null : () => _addMapCandidate(item),
+              child: _SearchCandidateMarker(
+                name: item.name,
+                count: item.count,
+                alreadySaved: alreadySaved,
+              ),
+            ),
+          );
+        })
+        .toList(growable: false);
+  }
+
   String _contoursKey(LatLngBounds bounds, double zoom) {
     double q(double v) => (v * 100).roundToDouble() / 100;
     final z = zoom.floor();
@@ -173,9 +396,11 @@ class MapPageState extends State<MapPage> {
 
   void _scheduleContoursLoad(MapCamera camera) {
     if (!_showWaterContours) return;
-    if (_zoom < 8.0) {
+    if (_zoom < 10.2) {
       setState(() {
+        _contoursLoading = false;
         _hydroById = const <String, HydroFeature>{};
+        _hydroByName = const <String, List<HydroFeature>>{};
         _contourNameMarkers = const <Marker>[];
       });
       return;
@@ -190,6 +415,9 @@ class MapPageState extends State<MapPage> {
       final currentBounds = _controller.camera.visibleBounds;
       final nextKey = _contoursKey(currentBounds, _zoom);
       if (nextKey == _lastContoursKey) return;
+      if (mounted) {
+        setState(() => _contoursLoading = true);
+      }
       List<HydroFeature> features;
       try {
         features = await _api.getWaterContours(
@@ -204,8 +432,9 @@ class MapPageState extends State<MapPage> {
         features = const <HydroFeature>[];
       }
       if (!mounted) return;
-      final labels = _renderContourLabels(features, currentBounds);
+      final labels = _renderBaseSpotMarkers(features);
       setState(() {
+        _contoursLoading = false;
         _lastContoursKey = nextKey;
         _hydroById = {for (final f in features) f.id: f};
         _hydroByName = () {
@@ -360,9 +589,9 @@ class MapPageState extends State<MapPage> {
           entry.value.first.featureType == 'CANAL';
       markers.add(
         Marker(
-          width: 160,
-          height: 46,
-          alignment: Alignment.topCenter,
+          width: 152,
+          height: 36,
+          alignment: Alignment.center,
           point: point,
           child: GestureDetector(
             onTap: () => isGroupedRiver
@@ -378,6 +607,39 @@ class MapPageState extends State<MapPage> {
     }
 
     return markers.take(160).toList(growable: false);
+  }
+
+  List<Marker> _renderBaseSpotMarkers(List<HydroFeature> features) {
+    if (_zoom < 10.2) return const <Marker>[];
+    final named = features
+        .where((f) => (f.name ?? '').trim().isNotEmpty)
+        .where(_shouldShowMarker)
+        .toList(growable: false);
+    if (named.isEmpty) return const <Marker>[];
+
+    final markers = <Marker>[];
+    final seen = <String>{};
+    for (final feature in named) {
+      final name = (feature.name ?? '').trim();
+      final dedupeKey =
+          '${name.toLowerCase()}::${feature.featureType}::'
+          '${feature.centroidLat.toStringAsFixed(3)}::${feature.centroidLng.toStringAsFixed(3)}';
+      if (!seen.add(dedupeKey)) continue;
+      markers.add(
+        Marker(
+          width: 24,
+          height: 24,
+          point: LatLng(feature.centroidLat, feature.centroidLng),
+          alignment: Alignment.center,
+          child: GestureDetector(
+            onTap: () => _showHydroInfoById(feature.id),
+            child: const _BaseSpotMarker(),
+          ),
+        ),
+      );
+    }
+
+    return markers.take(220).toList(growable: false);
   }
 
   bool _shouldShowMarker(HydroFeature feature) {
@@ -420,10 +682,7 @@ class MapPageState extends State<MapPage> {
         .replaceAll('Ź', 'z');
   }
 
-  LatLng? _markerPointForFeature(
-    HydroFeature feature,
-    LatLngBounds bounds,
-  ) {
+  LatLng? _markerPointForFeature(HydroFeature feature, LatLngBounds bounds) {
     final type = feature.geometry['type'];
     final coords = feature.geometry['coordinates'];
     if (type == null || coords == null) return null;
@@ -456,18 +715,12 @@ class MapPageState extends State<MapPage> {
     if (type == 'Polygon' && coords is List) {
       final rings = coords;
       if (rings.isEmpty || rings.first is! List) return null;
-      return _firstVisiblePoint(
-        toLatLngList(rings.first as List),
-        bounds,
-      );
+      return _firstVisiblePoint(toLatLngList(rings.first as List), bounds);
     }
     if (type == 'MultiPolygon' && coords is List) {
       for (final poly in coords) {
         if (poly is! List || poly.isEmpty || poly.first is! List) continue;
-        final pt = _firstVisiblePoint(
-          toLatLngList(poly.first as List),
-          bounds,
-        );
+        final pt = _firstVisiblePoint(toLatLngList(poly.first as List), bounds);
         if (pt != null) return pt;
       }
     }
@@ -527,6 +780,10 @@ class MapPageState extends State<MapPage> {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    final savedMarkers = _buildSavedWaterMarkers();
+    final searchMarkers = _buildSearchCandidateMarkers();
+
     return Stack(
       children: <Widget>[
         FlutterMap(
@@ -566,8 +823,10 @@ class MapPageState extends State<MapPage> {
               subdomains: _tileSource.subdomains,
               userAgentPackageName: 'fishtrack',
             ),
-            if (_showWaterContours && _contourNameMarkers.isNotEmpty)
+            if (_searchMode && _contourNameMarkers.isNotEmpty)
               MarkerLayer(markers: _contourNameMarkers),
+            if (savedMarkers.isNotEmpty) MarkerLayer(markers: savedMarkers),
+            if (searchMarkers.isNotEmpty) MarkerLayer(markers: searchMarkers),
             if (_activeUserLatLng != null)
               MarkerLayer(
                 markers: [
@@ -584,7 +843,7 @@ class MapPageState extends State<MapPage> {
                         border: Border.all(color: Colors.white, width: 2),
                       ),
                       child: const Icon(
-                        Icons.person,
+                        LucideIcons.userRound,
                         size: 14,
                         color: Colors.white,
                       ),
@@ -599,26 +858,71 @@ class MapPageState extends State<MapPage> {
             ),
           ],
         ),
-        SafeArea(
-          child: Align(
-            alignment: Alignment.topLeft,
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: _MapExitButton(
-                onTap: () => Navigator.of(context).maybePop(),
+        IgnorePointer(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  chrome.pageBackground.withValues(alpha: 0.94),
+                  chrome.pageBackground.withValues(alpha: 0.54),
+                  Colors.transparent,
+                  Colors.transparent,
+                  chrome.pageBackground.withValues(alpha: 0.26),
+                  chrome.pageBackground.withValues(alpha: 0.82),
+                ],
+                stops: const [0, 0.12, 0.3, 0.66, 0.84, 1],
               ),
             ),
+            child: const SizedBox.expand(),
+          ),
+        ),
+        SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 0, 0),
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: _MapTopBackButton(
+                onTap: () => Navigator.of(context).maybePop(),
+              ).animate().fadeIn(duration: 180.ms),
+            ),
+          ),
+        ),
+        Positioned(
+          right: 12,
+          bottom: 26,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              _MapZoomButton(icon: LucideIcons.focus, onTap: _centerOnUser),
+              const SizedBox(height: 10),
+              _MapZoomButton(icon: LucideIcons.plus, onTap: () => _zoomBy(1.0)),
+              const SizedBox(height: 10),
+              _MapZoomButton(
+                icon: LucideIcons.minus,
+                onTap: () => _zoomBy(-1.0),
+              ),
+              const SizedBox(height: 12),
+              _MapActionButton(
+                icon: LucideIcons.bookmarkPlus,
+                label: _searchMode ? 'Zamknij' : 'Znajdź łowisko',
+                onTap: _searchMode ? _closeMapSearch : _openMapSearch,
+                emphasized: true,
+              ),
+            ],
           ),
         ),
         if (_infoVisible && (_infoName ?? '').trim().isNotEmpty)
           Positioned(
             left: 16,
-            right: 16,
-            bottom: 24,
+            right: 78,
+            bottom: 28,
             child: _HydroInfoBubble(
               title: _infoName!.trim(),
-              subtitle: (_infoSubtitle ?? '').trim(),
               spotId: _infoSpotId,
+              activityScore: _activeInfoScore(),
               onClose: () => setState(() => _infoVisible = false),
               onOpenForecast: _infoSpotId == null
                   ? null
@@ -627,33 +931,41 @@ class MapPageState extends State<MapPage> {
                       final title = _infoName!.trim();
                       Navigator.of(context).push(
                         MaterialPageRoute<void>(
-                          builder: (_) => ForecastPage(
+                          builder: (_) =>
+                              ForecastPage(spotId: id, spotName: title),
+                        ),
+                      );
+                    },
+              onOpenCommunity: _infoSpotId == null
+                  ? null
+                  : () {
+                      final id = _infoSpotId!;
+                      final title = _infoName!.trim();
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => SpotCommunityPage(
                             spotId: id,
                             spotName: title,
+                            hydroFeatureId: _infoHydroId,
                           ),
                         ),
                       );
                     },
             ).animate().fadeIn(duration: 180.ms).slideY(begin: 0.06, end: 0),
           ),
-        Positioned(
-          right: 12,
-          bottom: 20,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _MapZoomButton(
-                icon: Icons.add,
-                onTap: () => _zoomBy(1.0),
-              ),
-              const SizedBox(height: 8),
-              _MapZoomButton(
-                icon: Icons.remove,
-                onTap: () => _zoomBy(-1.0),
-              ),
-            ],
+        if (_searchMode)
+          Positioned(
+            left: 12,
+            right: 74,
+            bottom: 26,
+            child: _MapSearchOverlay(
+              controller: _mapSearchController,
+              loading: _searchLoading,
+              error: _searchError,
+              resultCount: _searchCandidates.length,
+              onClose: _closeMapSearch,
+            ).animate().fadeIn(duration: 180.ms).slideY(begin: 0.08, end: 0),
           ),
-        ),
       ],
     );
   }
@@ -670,8 +982,6 @@ class MapPageState extends State<MapPage> {
       final items = await _api.getMyWaters();
       if (!mounted) return;
       setState(() => _myWaters = items);
-      // If user already has waters, ensure contours load.
-      _scheduleContoursLoad(_controller.camera);
     } finally {
       if (mounted) setState(() => _myWatersLoading = false);
     }
@@ -680,7 +990,7 @@ class MapPageState extends State<MapPage> {
   Future<void> _openWaterPicker(BuildContext context) async {
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: AppColors.surface,
+      backgroundColor: context.chrome.cardBackgroundAlt,
       showDragHandle: true,
       isScrollControlled: true,
       builder: (context) {
@@ -700,13 +1010,15 @@ class MapPageState extends State<MapPage> {
             setState(() {
               _myWaters = list;
             });
+            _markMyWatersChanged();
             _controller.move(LatLng(item.centroidLat, item.centroidLng), 12.6);
-            _scheduleContoursLoad(_controller.camera);
           },
           onRemove: (nameKey) async {
             await _api.removeMyWater(nameKey: nameKey);
             if (!mounted) return;
             await _loadMyWaters();
+            if (!mounted) return;
+            _markMyWatersChanged();
           },
         );
       },
@@ -716,7 +1028,7 @@ class MapPageState extends State<MapPage> {
   Future<void> _openTestControls(BuildContext context) async {
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: AppColors.surface,
+      backgroundColor: context.chrome.cardBackgroundAlt,
       showDragHandle: true,
       builder: (context) {
         return SafeArea(
@@ -749,11 +1061,11 @@ class MapPageState extends State<MapPage> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.layers_outlined),
+                          const Icon(LucideIcons.layers),
                           const SizedBox(width: 6),
                           Text(_tileSource.name),
                           const SizedBox(width: 6),
-                          const Icon(Icons.expand_more),
+                          const Icon(LucideIcons.chevronDown),
                         ],
                       ),
                     ),
@@ -787,54 +1099,56 @@ class _ContourNameLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     final color = () {
       switch (kind) {
         case 'RIVER':
         case 'STREAM':
         case 'CANAL':
-          return AppColors.accentBlue;
+          return chrome.primaryAccentStrong;
         case 'LAKE':
         case 'POND':
         case 'RESERVOIR':
         default:
-          return AppColors.accentBlueDark;
+          return chrome.primaryAccent;
       }
     }();
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          constraints: const BoxConstraints(maxWidth: 150),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: 0.55),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 150),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: chrome.cardBackgroundAlt.withValues(alpha: 0.94),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: chrome.cardBorder),
+        boxShadow: [
+          BoxShadow(
+            color: chrome.favoriteSpotShadow.withValues(alpha: 0.28),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.place, size: 14, color: color),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 12,
-                  ),
-                ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(LucideIcons.mapPin, size: 13, color: color),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textScaler: _mapHudTextScaler,
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+                fontSize: 11.5,
               ),
-            ],
+            ),
           ),
-        ),
-        const SizedBox(height: 4),
-        Icon(Icons.location_pin, size: 22, color: color),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -857,6 +1171,7 @@ class _MapLayersRow extends StatelessWidget {
     return Wrap(
       children: [
         _pill(
+          context: context,
           icon: Icons.grid_4x4_outlined,
           label: showContours ? 'Kontury: ON' : 'Kontury: OFF',
           selected: showContours,
@@ -864,6 +1179,7 @@ class _MapLayersRow extends StatelessWidget {
         ),
         const SizedBox(width: 8, height: 8),
         _pill(
+          context: context,
           icon: Icons.route_outlined,
           label: showRiversOverlay ? 'Rzeki: ON' : 'Rzeki: OFF',
           selected: showRiversOverlay,
@@ -874,11 +1190,13 @@ class _MapLayersRow extends StatelessWidget {
   }
 
   Widget _pill({
+    required BuildContext context,
     required IconData icon,
     required String label,
     required bool selected,
     required VoidCallback onTap,
   }) {
+    final chrome = context.chrome;
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(999),
@@ -887,10 +1205,16 @@ class _MapLayersRow extends StatelessWidget {
         curve: Curves.easeOutCubic,
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
-          gradient: selected ? AppGradients.primary : null,
-          color: selected ? null : Colors.black.withValues(alpha: 0.18),
+          gradient: selected ? chrome.primaryGradient : null,
+          color: selected
+              ? null
+              : chrome.cardBackgroundAlt.withValues(alpha: 0.88),
           borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+          border: Border.all(
+            color: selected
+                ? Colors.white.withValues(alpha: 0.16)
+                : chrome.cardBorder,
+          ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -936,12 +1260,13 @@ class _TestModeControls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.28),
+        color: chrome.cardBackgroundAlt.withValues(alpha: 0.92),
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+        border: Border.all(color: chrome.cardBorder),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -951,13 +1276,15 @@ class _TestModeControls extends StatelessWidget {
             children: [
               FilledButton.tonalIcon(
                 onPressed: onToggle,
-                icon: Icon(enabled ? Icons.toggle_on : Icons.toggle_off),
+                icon: Icon(
+                  enabled ? LucideIcons.toggleRight : LucideIcons.toggleLeft,
+                ),
                 label: const Text('Test'),
               ),
               const SizedBox(width: 10),
               OutlinedButton.icon(
                 onPressed: onCenter,
-                icon: const Icon(Icons.center_focus_strong),
+                icon: const Icon(LucideIcons.focus),
                 label: const Text('Centruj'),
               ),
               const SizedBox(width: 10),
@@ -975,7 +1302,7 @@ class _TestModeControls extends StatelessWidget {
               const SizedBox(width: 8),
               DropdownButton<double>(
                 value: stepKm,
-                dropdownColor: AppColors.surface,
+                dropdownColor: chrome.cardBackgroundAlt,
                 items: const [
                   DropdownMenuItem(value: 0.1, child: Text('100 m')),
                   DropdownMenuItem(value: 0.5, child: Text('500 m')),
@@ -997,7 +1324,7 @@ class _TestModeControls extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               _MoveButton(
-                icon: Icons.keyboard_arrow_up,
+                icon: LucideIcons.chevronUp,
                 onPressed: enabled ? () => onNudge(stepKm, 0) : null,
               ),
             ],
@@ -1006,17 +1333,17 @@ class _TestModeControls extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               _MoveButton(
-                icon: Icons.keyboard_arrow_left,
+                icon: LucideIcons.chevronLeft,
                 onPressed: enabled ? () => onNudge(0, -stepKm) : null,
               ),
               const SizedBox(width: 8),
               _MoveButton(
-                icon: Icons.keyboard_arrow_down,
+                icon: LucideIcons.chevronDown,
                 onPressed: enabled ? () => onNudge(-stepKm, 0) : null,
               ),
               const SizedBox(width: 8),
               _MoveButton(
-                icon: Icons.keyboard_arrow_right,
+                icon: LucideIcons.chevronRight,
                 onPressed: enabled ? () => onNudge(0, stepKm) : null,
               ),
             ],
@@ -1040,10 +1367,11 @@ class _ContoursStatusPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     final label = () {
-      if (loading) return 'Kontury: ładowanie…';
-      if (message != null) return 'Kontury: $message';
-      return 'Kontury: $count';
+      if (loading) return 'Miejscówki: ładowanie…';
+      if (message != null) return message!;
+      return 'Zapisane miejscówki: $count';
     }();
 
     final maxWidth = MediaQuery.sizeOf(context).width - 32;
@@ -1051,16 +1379,16 @@ class _ContoursStatusPill extends StatelessWidget {
       constraints: BoxConstraints(maxWidth: maxWidth.clamp(220, 600)),
       child: Container(
         decoration: BoxDecoration(
-          gradient: AppGradients.primary,
+          gradient: chrome.primaryGradient,
           borderRadius: BorderRadius.circular(999),
         ),
         padding: const EdgeInsets.all(1.4),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
           decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: 0.24),
+            color: chrome.cardBackgroundAlt.withValues(alpha: 0.88),
             borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+            border: Border.all(color: chrome.cardBorder),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -1073,17 +1401,19 @@ class _ContoursStatusPill extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
               ] else ...[
-                const Icon(Icons.water, color: Colors.white70, size: 16),
+                Icon(LucideIcons.mapPinned, color: chrome.mutedText, size: 16),
                 const SizedBox(width: 8),
               ],
               Expanded(
                 child: Text(
                   label,
-                  maxLines: 2,
+                  maxLines: 1,
                   overflow: TextOverflow.ellipsis,
+                  textScaler: _mapHudTextScaler,
                   style: const TextStyle(
                     color: Colors.white,
                     fontWeight: FontWeight.w800,
+                    fontSize: 13,
                   ),
                 ),
               ),
@@ -1185,6 +1515,7 @@ class _WaterPickerSheetState extends State<_WaterPickerSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     final canAddMore = widget.myWaters.length < widget.maxWaters;
     final queryText = _controller.text.trim().replaceAll(RegExp(r'\\s+'), ' ');
     final canCreateCustom = canAddMore && queryText.length >= 3;
@@ -1208,8 +1539,8 @@ class _WaterPickerSheetState extends State<_WaterPickerSheet> {
             ),
             const SizedBox(height: 6),
             Text(
-              'Dodaj do ${widget.maxWaters} nazw. Kontury na mapie pokazują tylko Twoje zapisane wody.',
-              style: const TextStyle(color: AppColors.textSecondary),
+              'Dodaj do ${widget.maxWaters} nazw. Duplikaty z bazy są grupowane w jeden wybór, a mapa pokazuje tylko Twoje zapisane miejscówki.',
+              style: TextStyle(color: chrome.mutedText),
             ),
             const SizedBox(height: 12),
             Wrap(
@@ -1219,12 +1550,19 @@ class _WaterPickerSheetState extends State<_WaterPickerSheet> {
                 for (final w in widget.myWaters)
                   InputChip(
                     label: Text(w.name),
+                    backgroundColor: chrome.cardBackground,
+                    side: BorderSide(color: chrome.cardBorder),
+                    labelStyle: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    deleteIconColor: chrome.mutedText,
                     onDeleted: () => unawaited(_remove(w.nameKey)),
                   ),
                 if (widget.myWaters.isEmpty)
-                  const Text(
+                  Text(
                     'Brak zapisanych wód',
-                    style: TextStyle(color: AppColors.textSecondary),
+                    style: TextStyle(color: chrome.mutedText),
                   ),
               ],
             ),
@@ -1234,7 +1572,7 @@ class _WaterPickerSheetState extends State<_WaterPickerSheet> {
               textInputAction: TextInputAction.search,
               decoration: InputDecoration(
                 hintText: 'Szukaj jeziora / rzeki / stawu…',
-                prefixIcon: const Icon(Icons.search),
+                prefixIcon: const Icon(LucideIcons.search),
                 suffixIcon: _controller.text.isEmpty
                     ? null
                     : IconButton(
@@ -1242,7 +1580,7 @@ class _WaterPickerSheetState extends State<_WaterPickerSheet> {
                           _controller.clear();
                           _load();
                         },
-                        icon: const Icon(Icons.close),
+                        icon: const Icon(LucideIcons.x),
                       ),
               ),
             ),
@@ -1257,14 +1595,19 @@ class _WaterPickerSheetState extends State<_WaterPickerSheet> {
                 children: [
                   if (canCreateCustom)
                     Card(
+                      color: chrome.cardBackground,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        side: BorderSide(color: chrome.cardBorder),
+                      ),
                       child: ListTile(
-                        leading: const Icon(Icons.lock_outline),
+                        leading: const Icon(LucideIcons.lock),
                         title: Text('Dodaj prywatną miejscówkę: $queryText'),
-                        subtitle: const Text(
+                        subtitle: Text(
                           'Nie wymaga bazy konturów. Nie da się jej udostępnić do społeczności.',
-                          style: TextStyle(color: AppColors.textSecondary),
+                          style: TextStyle(color: chrome.mutedText),
                         ),
-                        trailing: const Icon(Icons.add),
+                        trailing: const Icon(LucideIcons.plus),
                         onTap: () async {
                           final nameKey = normalizeNameKeySearch(queryText);
                           final custom = HydroNameItem(
@@ -1291,12 +1634,12 @@ class _WaterPickerSheetState extends State<_WaterPickerSheet> {
                       ),
                     ),
                   if (shown.isEmpty)
-                    const Padding(
+                    Padding(
                       padding: EdgeInsets.only(top: 24),
                       child: Center(
                         child: Text(
                           'Brak wyników',
-                          style: TextStyle(color: AppColors.textSecondary),
+                          style: TextStyle(color: chrome.mutedText),
                         ),
                       ),
                     )
@@ -1315,13 +1658,17 @@ class _WaterPickerSheetState extends State<_WaterPickerSheet> {
                         ListTile(
                           dense: true,
                           title: Text(item.name),
-                          subtitle: Text('$typeLabel • ${item.count} konturów'),
+                          subtitle: Text(
+                            item.count > 1
+                                ? '$typeLabel • ${item.count} odcinków pod tą nazwą'
+                                : typeLabel,
+                          ),
                           trailing: already
-                              ? const Icon(
-                                  Icons.check,
-                                  color: AppColors.primary,
+                              ? Icon(
+                                  LucideIcons.check,
+                                  color: chrome.primaryAccent,
                                 )
-                              : const Icon(Icons.add),
+                              : const Icon(LucideIcons.plus),
                           enabled: !disabled,
                           onTap: disabled
                               ? null
@@ -1361,7 +1708,652 @@ class _MoveButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return IconButton.filledTonal(onPressed: onPressed, icon: Icon(icon));
+    final chrome = context.chrome;
+    return Material(
+      color: Colors.transparent,
+      child: Ink(
+        decoration: BoxDecoration(
+          color: chrome.cardBackground,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: chrome.cardBorder),
+        ),
+        child: IconButton(
+          onPressed: onPressed,
+          icon: Icon(icon, color: Colors.white),
+        ),
+      ),
+    );
+  }
+}
+
+class _MapHeroBar extends StatelessWidget {
+  final String subtitle;
+  final int watersCount;
+  final String activityMessage;
+  final String? featuredName;
+  final int? featuredScore;
+  final bool hasRecommendation;
+  final VoidCallback onBack;
+  final VoidCallback onOpenWaters;
+  final VoidCallback onCenter;
+
+  const _MapHeroBar({
+    required this.subtitle,
+    required this.watersCount,
+    required this.activityMessage,
+    required this.featuredName,
+    required this.featuredScore,
+    required this.hasRecommendation,
+    required this.onBack,
+    required this.onOpenWaters,
+    required this.onCenter,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+      decoration: BoxDecoration(
+        color: chrome.cardBackgroundAlt.withValues(alpha: 0.84),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: chrome.cardBorder.withValues(alpha: 0.95)),
+        boxShadow: [
+          BoxShadow(
+            color: chrome.favoriteSpotShadow.withValues(alpha: 0.42),
+            blurRadius: 20,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          _MapTopActionButton(icon: LucideIcons.chevronLeft, onTap: onBack),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Mapa wod',
+                  textScaler: _mapHudTextScaler,
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 20,
+                    decoration: TextDecoration.none,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textScaler: _mapHudTextScaler,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.68),
+                    fontWeight: FontWeight.w600,
+                    fontSize: 11.5,
+                    decoration: TextDecoration.none,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (featuredScore != null)
+            _TopActivityChip(
+              score: featuredScore!,
+              recommended: hasRecommendation,
+              onTap: onCenter,
+            ),
+          const SizedBox(width: 8),
+          _MapTopActionButton(
+            icon: LucideIcons.bookmarkPlus,
+            onTap: onOpenWaters,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MapTopActionButton extends StatelessWidget {
+  final IconData icon;
+  final VoidCallback onTap;
+
+  const _MapTopActionButton({required this.icon, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 44,
+        height: 44,
+        decoration: BoxDecoration(
+          color: chrome.subtleSurface.withValues(alpha: 0.78),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: chrome.cardBorder),
+        ),
+        child: Icon(icon, color: Colors.white, size: 19),
+      ),
+    );
+  }
+}
+
+class _TopActivityChip extends StatelessWidget {
+  final int score;
+  final bool recommended;
+  final VoidCallback onTap;
+
+  const _TopActivityChip({
+    required this.score,
+    required this.recommended,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    final color = recommended
+        ? const Color(0xFF2DD4BF)
+        : chrome.primaryAccentStrong;
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: chrome.subtleSurface.withValues(alpha: 0.82),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: chrome.cardBorder),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(
+                value: score / 100,
+                strokeWidth: 2.2,
+                backgroundColor: Colors.white.withValues(alpha: 0.12),
+                valueColor: AlwaysStoppedAnimation<Color>(color),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              '$score%',
+              textScaler: _mapHudTextScaler,
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w900,
+                fontSize: 12,
+                decoration: TextDecoration.none,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SavedWaterMarker extends StatelessWidget {
+  final String name;
+  final int activity;
+  final bool recommended;
+  final bool selected;
+
+  const _SavedWaterMarker({
+    required this.name,
+    required this.activity,
+    required this.recommended,
+    required this.selected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    final ringColor = recommended
+        ? const Color(0xFF2DD4BF)
+        : chrome.primaryAccentStrong;
+    return Stack(
+      alignment: Alignment.topCenter,
+      clipBehavior: Clip.none,
+      children: [
+        Positioned(
+          top: -10,
+          child:
+              Container(
+                    width: recommended ? 26 : 18,
+                    height: recommended ? 26 : 18,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: ringColor.withValues(
+                        alpha: recommended ? 0.18 : 0.14,
+                      ),
+                    ),
+                  )
+                  .animate(onPlay: (controller) => controller.repeat())
+                  .scale(
+                    duration: 1400.ms,
+                    begin: const Offset(0.7, 0.7),
+                    end: const Offset(1.25, 1.25),
+                    curve: Curves.easeOut,
+                  )
+                  .fade(duration: 1400.ms, begin: 0.8, end: 0),
+        ),
+        Container(
+          constraints: const BoxConstraints(maxWidth: 164),
+          padding: const EdgeInsets.fromLTRB(8, 8, 10, 8),
+          decoration: BoxDecoration(
+            color: chrome.cardBackgroundAlt.withValues(alpha: 0.94),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: selected
+                  ? chrome.primaryAccentStrong
+                  : chrome.cardBorder.withValues(alpha: 0.95),
+              width: selected ? 1.4 : 1,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: chrome.favoriteSpotShadow.withValues(alpha: 0.3),
+                blurRadius: 16,
+                offset: const Offset(0, 8),
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _MarkerActivityRing(score: activity, color: ringColor),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textScaler: _mapHudTextScaler,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12,
+                        decoration: TextDecoration.none,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SearchCandidateMarker extends StatelessWidget {
+  final String name;
+  final int count;
+  final bool alreadySaved;
+
+  const _SearchCandidateMarker({
+    required this.name,
+    required this.count,
+    required this.alreadySaved,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0.0, end: 1.0),
+      duration: const Duration(milliseconds: 240),
+      curve: Curves.easeOutCubic,
+      builder: (context, value, child) {
+        return Opacity(
+          opacity: value,
+          child: Transform.scale(
+            scale: 0.94 + (0.06 * value),
+            alignment: Alignment.center,
+            child: child,
+          ),
+        );
+      },
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 188),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: chrome.cardBackgroundAlt.withValues(alpha: 0.96),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: alreadySaved
+                ? const Color(0xFF2DD4BF).withValues(alpha: 0.65)
+                : chrome.primaryAccentStrong.withValues(alpha: 0.82),
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: chrome.favoriteSpotShadow.withValues(alpha: 0.28),
+              blurRadius: 16,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                gradient: alreadySaved ? null : chrome.primaryGradient,
+                color: alreadySaved ? const Color(0xFF2DD4BF) : null,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(
+                alreadySaved ? LucideIcons.check : LucideIcons.plus,
+                size: 15,
+                color: Colors.white,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textScaler: _mapHudTextScaler,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 12,
+                      decoration: TextDecoration.none,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    alreadySaved
+                        ? 'Już dodana'
+                        : count > 1
+                        ? '$count odcinków pod tą nazwą'
+                        : 'Dodaj z mapy',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textScaler: _mapHudTextScaler,
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.68),
+                      fontWeight: FontWeight.w700,
+                      fontSize: 10.5,
+                      decoration: TextDecoration.none,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BaseSpotMarker extends StatelessWidget {
+  const _BaseSpotMarker();
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    return Container(
+      width: 22,
+      height: 22,
+      decoration: BoxDecoration(
+        color: chrome.cardBackgroundAlt.withValues(alpha: 0.94),
+        shape: BoxShape.circle,
+        border: Border.all(
+          color: chrome.primaryAccentStrong.withValues(alpha: 0.82),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: chrome.favoriteSpotShadow.withValues(alpha: 0.18),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Icon(
+        LucideIcons.mapPin,
+        size: 11,
+        color: chrome.primaryAccentStrong,
+      ),
+    );
+  }
+}
+
+class _MarkerActivityRing extends StatelessWidget {
+  final int score;
+  final Color color;
+
+  const _MarkerActivityRing({required this.score, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 28,
+      height: 28,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          SizedBox(
+            width: 28,
+            height: 28,
+            child: CircularProgressIndicator(
+              value: score / 100,
+              strokeWidth: 2.6,
+              backgroundColor: Colors.white.withValues(alpha: 0.12),
+              valueColor: AlwaysStoppedAnimation<Color>(color),
+            ),
+          ),
+          Text(
+            '$score',
+            textScaler: _mapHudTextScaler,
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w900,
+              fontSize: 8.5,
+              decoration: TextDecoration.none,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PulseActivityRing extends StatelessWidget {
+  final double progress;
+  final double size;
+  final double strokeWidth;
+  final bool pulse;
+
+  const _PulseActivityRing({
+    super.key,
+    required this.progress,
+    this.size = 42,
+    this.strokeWidth = 3.2,
+    this.pulse = true,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    final normalized = progress.clamp(0.0, 1.0);
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          if (pulse)
+            Container(
+                  width: size,
+                  height: size,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: chrome.primaryAccent.withValues(alpha: 0.14),
+                  ),
+                )
+                .animate(onPlay: (controller) => controller.repeat())
+                .scale(
+                  duration: 1600.ms,
+                  begin: const Offset(0.8, 0.8),
+                  end: const Offset(1.15, 1.15),
+                  curve: Curves.easeOut,
+                )
+                .fade(begin: 0.7, end: 0, duration: 1600.ms),
+          TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0, end: normalized),
+            duration: const Duration(milliseconds: 850),
+            curve: Curves.easeOutCubic,
+            builder: (context, value, _) {
+              return Container(
+                width: size,
+                height: size,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                      color: chrome.primaryAccentStrong.withValues(alpha: 0.18),
+                      blurRadius: size * 0.22,
+                      spreadRadius: 1,
+                    ),
+                  ],
+                ),
+                child: CircularProgressIndicator(
+                  value: value,
+                  strokeWidth: strokeWidth,
+                  backgroundColor: Colors.white.withValues(alpha: 0.1),
+                  valueColor: AlwaysStoppedAnimation<Color>(
+                    chrome.primaryAccentStrong,
+                  ),
+                ),
+              );
+            },
+          ),
+          Container(
+            width: size - (strokeWidth * 3.2),
+            height: size - (strokeWidth * 3.2),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: chrome.cardBackgroundAlt.withValues(alpha: 0.96),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+            ),
+          ),
+          Text(
+            '${(normalized * 100).round()}',
+            textScaler: _mapHudTextScaler,
+            style: TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w900,
+              fontSize: size * 0.25,
+              decoration: TextDecoration.none,
+              letterSpacing: -0.4,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BubbleActionButton extends StatelessWidget {
+  final VoidCallback? onPressed;
+  final IconData icon;
+  final String label;
+  final bool primary;
+
+  const _BubbleActionButton({
+    required this.onPressed,
+    required this.icon,
+    required this.label,
+    this.primary = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    if (primary) {
+      return AppGradientButton(
+        onPressed: onPressed,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 18),
+            const SizedBox(width: 10),
+            Text(label),
+          ],
+        ),
+      );
+    }
+    return OutlinedButton.icon(
+      onPressed: onPressed,
+      style: OutlinedButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        side: BorderSide(color: chrome.cardBorder),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        foregroundColor: Colors.white,
+        backgroundColor: chrome.subtleSurface.withValues(alpha: 0.72),
+      ),
+      icon: Icon(icon, size: 18),
+      label: Text(label),
+    );
+  }
+}
+
+class _MapInfoBadge extends StatelessWidget {
+  final IconData icon;
+  final String label;
+
+  const _MapInfoBadge({required this.icon, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: chrome.subtleSurface.withValues(alpha: 0.78),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: chrome.cardBorder),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: Colors.white),
+          const SizedBox(width: 7),
+          Text(
+            label,
+            textScaler: _mapHudTextScaler,
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w700,
+              fontSize: 12,
+              decoration: TextDecoration.none,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -1372,24 +2364,25 @@ class _MapExitButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     return GestureDetector(
       onTap: onTap,
       child: Container(
         width: 44,
         height: 44,
         decoration: BoxDecoration(
-          color: AppColors.surface2,
+          color: chrome.cardBackground,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+          border: Border.all(color: chrome.cardBorder),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.35),
+              color: chrome.favoriteSpotShadow.withValues(alpha: 0.35),
               blurRadius: 16,
               offset: const Offset(0, 8),
             ),
           ],
         ),
-        child: const Icon(Icons.close, color: Colors.white, size: 20),
+        child: const Icon(LucideIcons.x, color: Colors.white, size: 20),
       ),
     );
   }
@@ -1403,18 +2396,19 @@ class _MapZoomButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     return GestureDetector(
       onTap: onTap,
       child: Container(
         width: 42,
         height: 42,
         decoration: BoxDecoration(
-          color: AppColors.surface2,
+          color: chrome.cardBackground,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+          border: Border.all(color: chrome.cardBorder),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.32),
+              color: chrome.favoriteSpotShadow.withValues(alpha: 0.32),
               blurRadius: 14,
               offset: const Offset(0, 8),
             ),
@@ -1426,41 +2420,248 @@ class _MapZoomButton extends StatelessWidget {
   }
 }
 
-class _HydroInfoBubble extends StatelessWidget {
-  final String title;
-  final String subtitle;
-  final String? spotId;
-  final VoidCallback onClose;
-  final VoidCallback? onOpenForecast;
+class _MapActionButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool emphasized;
 
-  const _HydroInfoBubble({
-    required this.title,
-    required this.subtitle,
-    required this.spotId,
-    required this.onClose,
-    required this.onOpenForecast,
+  const _MapActionButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    required this.emphasized,
   });
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+        decoration: BoxDecoration(
+          gradient: emphasized ? chrome.primaryGradient : null,
+          color: emphasized ? null : chrome.cardBackground,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: emphasized
+                ? Colors.white.withValues(alpha: 0.18)
+                : chrome.cardBorder,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: chrome.favoriteSpotShadow.withValues(alpha: 0.32),
+              blurRadius: 14,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: Colors.white, size: 18),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              textScaler: _mapHudTextScaler,
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w800,
+                fontSize: 12,
+                decoration: TextDecoration.none,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MapTopBackButton extends StatelessWidget {
+  final VoidCallback onTap;
+
+  const _MapTopBackButton({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 44,
+        height: 44,
+        decoration: BoxDecoration(
+          color: chrome.cardBackgroundAlt.withValues(alpha: 0.92),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: chrome.cardBorder),
+          boxShadow: [
+            BoxShadow(
+              color: chrome.favoriteSpotShadow.withValues(alpha: 0.28),
+              blurRadius: 14,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: const Icon(
+          LucideIcons.chevronLeft,
+          color: Colors.white,
+          size: 20,
+        ),
+      ),
+    );
+  }
+}
+
+class _MapSearchOverlay extends StatelessWidget {
+  final TextEditingController controller;
+  final bool loading;
+  final String? error;
+  final int resultCount;
+  final VoidCallback onClose;
+
+  const _MapSearchOverlay({
+    required this.controller,
+    required this.loading,
+    required this.error,
+    required this.resultCount,
+    required this.onClose,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
+    final queryLength = controller.text.trim().length;
+    final helper =
+        error ??
+        (queryLength < 2
+            ? null
+            : loading
+            ? 'Szukam miejscówek…'
+            : resultCount == 0
+            ? 'Brak wyników dla tej nazwy.'
+            : resultCount == 1
+            ? '1 wynik na mapie'
+            : '$resultCount wyników na mapie');
+    return Material(
+      color: Colors.transparent,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+        decoration: BoxDecoration(
+          color: chrome.cardBackgroundAlt.withValues(alpha: 0.96),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: chrome.cardBorder),
+          boxShadow: [
+            BoxShadow(
+              color: chrome.favoriteSpotShadow.withValues(alpha: 0.34),
+              blurRadius: 18,
+              offset: const Offset(0, 10),
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Dodaj miejscówkę z mapy',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w900,
+                      decoration: TextDecoration.none,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  onPressed: onClose,
+                  icon: Icon(
+                    LucideIcons.x,
+                    color: Colors.white.withValues(alpha: 0.86),
+                  ),
+                ),
+              ],
+            ),
+            TextField(
+              controller: controller,
+              autofocus: true,
+              textInputAction: TextInputAction.search,
+              decoration: InputDecoration(
+                hintText: 'Wpisz nazwę miejscówki',
+                prefixIcon: const Icon(LucideIcons.search),
+                suffixIcon: controller.text.isEmpty
+                    ? null
+                    : IconButton(
+                        onPressed: controller.clear,
+                        icon: const Icon(LucideIcons.x),
+                      ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            if (loading) const LinearProgressIndicator(minHeight: 2),
+            if (loading || helper != null) const SizedBox(height: 8),
+            if (helper != null)
+              Text(
+                helper,
+                textScaler: _mapHudTextScaler,
+                style: TextStyle(
+                  color: error == null
+                      ? Colors.white.withValues(alpha: 0.72)
+                      : const Color(0xFFFDA4AF),
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12,
+                  decoration: TextDecoration.none,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _HydroInfoBubble extends StatelessWidget {
+  final String title;
+  final String? spotId;
+  final int? activityScore;
+  final VoidCallback onClose;
+  final VoidCallback? onOpenForecast;
+  final VoidCallback? onOpenCommunity;
+
+  const _HydroInfoBubble({
+    required this.title,
+    required this.spotId,
+    required this.activityScore,
+    required this.onClose,
+    required this.onOpenForecast,
+    required this.onOpenCommunity,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = context.chrome;
     final maxWidth = MediaQuery.sizeOf(context).width - 32;
+    final score = activityScore ?? 0;
     return ConstrainedBox(
       constraints: BoxConstraints(maxWidth: maxWidth.clamp(240, 640)),
       child: Container(
         decoration: BoxDecoration(
-          gradient: AppGradients.primary,
+          gradient: chrome.primaryGradient,
           borderRadius: BorderRadius.circular(18),
         ),
         padding: const EdgeInsets.all(1.4),
         child: Container(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
           decoration: BoxDecoration(
-            color: AppColors.surface.withValues(alpha: 0.92),
+            color: chrome.cardBackgroundAlt.withValues(alpha: 0.94),
             borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+            border: Border.all(color: chrome.cardBorder),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.35),
+                color: chrome.favoriteSpotShadow.withValues(alpha: 0.35),
                 blurRadius: 18,
                 offset: const Offset(0, 10),
               ),
@@ -1470,15 +2671,19 @@ class _HydroInfoBubble extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
                     child: Text(
                       title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
+                      textScaler: _mapHudTextScaler,
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w900,
                         color: Colors.white,
+                        fontSize: 20,
+                        decoration: TextDecoration.none,
                       ),
                     ),
                   ),
@@ -1486,51 +2691,74 @@ class _HydroInfoBubble extends StatelessWidget {
                     tooltip: 'Zamknij',
                     onPressed: onClose,
                     icon: Icon(
-                      Icons.close,
+                      LucideIcons.x,
                       size: 18,
                       color: Colors.white.withValues(alpha: 0.85),
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 2),
-              Text(
-                subtitle.isEmpty ? ' ' : subtitle,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: Colors.white.withValues(alpha: 0.78)),
-              ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 12),
               Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
+                  _PulseActivityRing(
+                    key: ValueKey('bubble-ring-$score-$title'),
+                    progress: score / 100,
+                    size: 62,
+                    strokeWidth: 4.6,
+                    pulse: true,
+                  ),
+                  const SizedBox(width: 14),
                   Expanded(
-                    child: Text(
-                      spotId == null
-                          ? 'To nie jest Twoja miejscówka — dodaj ją przyciskiem +.'
-                          : 'Twoja miejscówka • prognoza i statystyki',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.72),
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '$score%',
+                          textScaler: _mapHudTextScaler,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 28,
+                            decoration: TextDecoration.none,
+                            height: 1,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Średnia aktywność ryb',
+                          textScaler: _mapHudTextScaler,
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.72),
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13,
+                            decoration: TextDecoration.none,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  if (onOpenForecast != null) ...[
-                    const SizedBox(width: 10),
-                    AppGradientButton(
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: _BubbleActionButton(
                       onPressed: onOpenForecast,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 12,
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.bolt, size: 18),
-                          SizedBox(width: 10),
-                          Text('Prognoza'),
-                        ],
+                      icon: LucideIcons.zap,
+                      label: 'Prognoza',
+                      primary: true,
+                    ),
+                  ),
+                  if (onOpenCommunity != null) ...[
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _BubbleActionButton(
+                        onPressed: onOpenCommunity,
+                        icon: LucideIcons.users,
+                        label: 'Społeczność',
                       ),
                     ),
                   ],

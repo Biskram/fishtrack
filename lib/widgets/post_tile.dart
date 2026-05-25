@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:lucide_flutter/lucide_flutter.dart';
 
 import '../models/feed_post.dart';
 import '../utils/constants.dart';
@@ -16,7 +17,6 @@ class PostTile extends StatelessWidget {
   final (double, double)? userPos;
   final bool liked;
   final VoidCallback? onLike;
-  final VoidCallback? onComment;
   final VoidCallback? onReport;
   final VoidCallback? onShare;
   final VoidCallback? onOpenSpot;
@@ -30,7 +30,6 @@ class PostTile extends StatelessWidget {
     this.userPos,
     this.liked = false,
     this.onLike,
-    this.onComment,
     this.onReport,
     this.onShare,
     this.onOpenSpot,
@@ -46,7 +45,6 @@ class PostTile extends StatelessWidget {
         liked: liked,
         userPos: userPos,
         onLike: onLike,
-        onComment: onComment,
         onReport: onReport,
         onShare: onShare,
         onOpenSpot: onOpenSpot,
@@ -57,7 +55,6 @@ class PostTile extends StatelessWidget {
         liked: liked,
         userPos: userPos,
         onLike: onLike,
-        onComment: onComment,
         onReport: onReport,
         onShare: onShare,
         onOpenSpot: onOpenSpot,
@@ -73,7 +70,6 @@ class _ListPostTile extends StatelessWidget {
   final bool liked;
   final (double, double)? userPos;
   final VoidCallback? onLike;
-  final VoidCallback? onComment;
   final VoidCallback? onReport;
   final VoidCallback? onShare;
   final VoidCallback? onOpenSpot;
@@ -84,7 +80,6 @@ class _ListPostTile extends StatelessWidget {
     required this.liked,
     required this.userPos,
     this.onLike,
-    this.onComment,
     this.onReport,
     this.onShare,
     this.onOpenSpot,
@@ -207,10 +202,10 @@ class _ListPostTile extends StatelessWidget {
                       onTap: onLike,
                     ),
                     const SizedBox(width: 14),
-                    _InlineAction(
-                      icon: Icons.mode_comment_outlined,
-                      label: 'Komentuj',
-                      onTap: onComment,
+                    _SpotInlineAction(
+                      icon: LucideIcons.mapPinned,
+                      label: 'Sprawdź miejscówkę',
+                      onTap: onOpenSpot,
                     ),
                     const SizedBox(width: 14),
                     _InlineAction(
@@ -275,13 +270,57 @@ class _InlineAction extends StatelessWidget {
   }
 }
 
+class _SpotInlineAction extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+
+  const _SpotInlineAction({
+    required this.icon,
+    required this.label,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: AppColors.primary.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppColors.primary.withValues(alpha: 0.22)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 16, color: AppColors.primary),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: AppColors.textPrimary,
+                fontWeight: FontWeight.w800,
+                fontSize: 11.5,
+                height: 1.05,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _ReelsPostTile extends StatelessWidget {
   final FeedPost post;
   final int likes;
   final bool liked;
   final (double, double)? userPos;
   final VoidCallback? onLike;
-  final VoidCallback? onComment;
   final VoidCallback? onReport;
   final VoidCallback? onShare;
   final VoidCallback? onOpenSpot;
@@ -293,7 +332,6 @@ class _ReelsPostTile extends StatelessWidget {
     required this.liked,
     required this.userPos,
     this.onLike,
-    this.onComment,
     this.onReport,
     this.onShare,
     this.onOpenSpot,
@@ -308,7 +346,6 @@ class _ReelsPostTile extends StatelessWidget {
       liked: liked,
       userPos: userPos,
       onLike: onLike,
-      onComment: onComment,
       onReport: onReport,
       onShare: onShare,
       onOpenSpot: onOpenSpot,
@@ -323,7 +360,6 @@ class _ReelsPostTileBody extends StatefulWidget {
   final bool liked;
   final (double, double)? userPos;
   final VoidCallback? onLike;
-  final VoidCallback? onComment;
   final VoidCallback? onReport;
   final VoidCallback? onShare;
   final VoidCallback? onOpenSpot;
@@ -335,7 +371,6 @@ class _ReelsPostTileBody extends StatefulWidget {
     required this.liked,
     required this.userPos,
     this.onLike,
-    this.onComment,
     this.onReport,
     this.onShare,
     this.onOpenSpot,
@@ -493,25 +528,13 @@ class _ReelsPostTileBodyState extends State<_ReelsPostTileBody>
             ),
           ),
           Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Colors.black.withValues(alpha: 0.45),
-                  Colors.transparent,
-                ],
-              ),
-            ),
-          ),
-          Container(
             decoration: const BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.bottomCenter,
                 end: Alignment.topCenter,
                 colors: [
-                  Color(0xE60B1121),
-                  Color(0x330B1121),
+                  Color(0x660B1121),
+                  Color(0x220B1121),
                   Colors.transparent,
                 ],
               ),
@@ -675,10 +698,15 @@ class _ReelsPostTileBodyState extends State<_ReelsPostTileBody>
                           ),
                           const SizedBox(height: 14),
                           _ReelsActionButton(
-                            icon: Icons.mode_comment_outlined,
-                            label: 'Koment.',
+                            iconWidget: const Icon(
+                              LucideIcons.mapPinned,
+                              color: Colors.white,
+                              size: 22,
+                            ),
+                            label: 'Sprawdź\nmiejscówkę',
                             filled: true,
-                            onTap: widget.onComment,
+                            wide: true,
+                            onTap: widget.onOpenSpot,
                           ),
                           const SizedBox(height: 14),
                           _ReelsActionButton(
@@ -721,6 +749,7 @@ class _ReelsActionButton extends StatelessWidget {
   final bool filled;
   final bool small;
   final bool active;
+  final bool wide;
 
   const _ReelsActionButton({
     this.icon = Icons.circle,
@@ -730,11 +759,13 @@ class _ReelsActionButton extends StatelessWidget {
     this.filled = false,
     this.small = false,
     this.active = false,
+    this.wide = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final size = small ? 40.0 : 48.0;
+    final width = wide ? 84.0 : size;
     final bgColor = filled
         ? Colors.black.withValues(alpha: 0.2)
         : Colors.transparent;
@@ -746,7 +777,7 @@ class _ReelsActionButton extends StatelessWidget {
       child: Column(
         children: [
           Container(
-            width: size,
+            width: width,
             height: size,
             decoration: BoxDecoration(
               color: bgColor,
@@ -768,12 +799,19 @@ class _ReelsActionButton extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 6),
-          Text(
-            label,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 10,
-              fontWeight: FontWeight.w800,
+          SizedBox(
+            width: width + 8,
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              softWrap: true,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 10,
+                fontWeight: FontWeight.w800,
+                height: 1.05,
+              ),
             ),
           ),
         ],

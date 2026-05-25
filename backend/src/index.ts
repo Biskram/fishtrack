@@ -15,8 +15,10 @@ import { ensureNameKeySearchBackfill } from './services/nameKeySearch.js';
 import { ensureHydroLinkBackfill } from './services/hydroLinkBackfill.js';
 
 const app = express();
+app.set('trust proxy', true);
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const uploadsDir = path.resolve(env.UPLOAD_DIR);
 const adminStaticDirCandidates = [
   path.resolve(__dirname, '../public/admin'),
   path.resolve(__dirname, '../../public/admin'),
@@ -24,6 +26,7 @@ const adminStaticDirCandidates = [
 const adminStaticDir =
   adminStaticDirCandidates.find((p) => fs.existsSync(p)) ??
   adminStaticDirCandidates[0];
+fs.mkdirSync(path.join(uploadsDir, 'catches'), { recursive: true });
 
 app.use(helmet());
 app.use(
@@ -45,6 +48,7 @@ app.use(
 
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
 app.use('/api', apiRouter);
+app.use('/uploads', express.static(uploadsDir));
 app.use('/admin', express.static(adminStaticDir));
 
 app.use(errorHandler);
@@ -59,12 +63,14 @@ ensureDevSeed().catch((e) => {
   console.warn('Dev seed failed:', e);
 });
 
-ensureNameKeySearchBackfill().catch((e) => {
-  // eslint-disable-next-line no-console
-  console.warn('nameKeySearch backfill failed:', e);
-});
+if (env.NODE_ENV === 'development' || env.RUN_STARTUP_BACKFILLS) {
+  ensureNameKeySearchBackfill().catch((e) => {
+    // eslint-disable-next-line no-console
+    console.warn('nameKeySearch backfill failed:', e);
+  });
 
-ensureHydroLinkBackfill().catch((e) => {
-  // eslint-disable-next-line no-console
-  console.warn('hydro link backfill failed:', e);
-});
+  ensureHydroLinkBackfill().catch((e) => {
+    // eslint-disable-next-line no-console
+    console.warn('hydro link backfill failed:', e);
+  });
+}

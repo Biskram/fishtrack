@@ -38,8 +38,8 @@ class _SpotCommunityPageState extends State<SpotCommunityPage> {
   static const _card = Color(0xFF1A1F26);
   static const _panel = Color(0xFF1F2B48);
   static const _panelDeep = Color(0xFF0B1121);
-  static const _accent = Color(0xFF3B82F6);
-  static const _accentSoft = Color(0xFF5B8DEF);
+  static const _accent = Color(0xFF7AA4FF);
+  static const _accentSoft = Color(0xFF6B95FF);
   static const _muted = Color(0xFF94A3B8);
 
   final ApiService _api = ApiService();
@@ -49,12 +49,9 @@ class _SpotCommunityPageState extends State<SpotCommunityPage> {
   String? _communityError;
   WaterCommunitySnapshot? _community;
   List<SpotRatingReview> _reviewsOverride = const [];
-  List<SpotTip> _tipsOverride = const [];
   SpotRatingValues _draftRating = SpotRatingValues.defaults();
   bool _ratingSubmitting = false;
   bool _showAddReview = false;
-  bool _showAddTip = false;
-  int _communityPanelIndex = 0;
 
   List<SavedWater> _myWaters = const [];
   (double, double)? _userPos;
@@ -109,7 +106,6 @@ class _SpotCommunityPageState extends State<SpotCommunityPage> {
       setState(() {
         _community = snap;
         _reviewsOverride = snap.reviews;
-        _tipsOverride = snap.tips;
       });
     } catch (e) {
       if (!mounted) return;
@@ -223,68 +219,6 @@ class _SpotCommunityPageState extends State<SpotCommunityPage> {
       showAppToast(
         context,
         message: 'Nie udało się dodać komentarza.',
-        icon: AppToastIcon.error,
-      );
-    }
-  }
-
-  Future<void> _addTip(String text) async {
-    final value = text.trim();
-    if (value.length < 3) return;
-    try {
-      final json = await _api.addSpotTip(spotId: widget.spotId, text: value);
-      if (!mounted) return;
-      final added = SpotTip.fromJson(json);
-      setState(() {
-        _tipsOverride = [added, ..._tipsOverride];
-        _showAddTip = false;
-      });
-      showAppToast(
-        context,
-        message: 'Dodano poradę.',
-        icon: AppToastIcon.success,
-      );
-    } catch (_) {
-      if (!mounted) return;
-      showAppToast(
-        context,
-        message: 'Nie udało się dodać porady.',
-        icon: AppToastIcon.error,
-      );
-    }
-  }
-
-  Future<void> _voteTip(SpotTip tip, bool helpful) async {
-    if (tip.myVote != null) return;
-    try {
-      final result = await _api.voteSpotTip(
-        spotId: tip.spotId.isEmpty ? widget.spotId : tip.spotId,
-        tipId: tip.id,
-        helpful: helpful,
-      );
-      if (!mounted) return;
-      setState(() {
-        final idx = _tipsOverride.indexWhere((t) => t.id == tip.id);
-        if (idx == -1) return;
-        final next = [..._tipsOverride];
-        next[idx] = SpotTip(
-          id: tip.id,
-          spotId: tip.spotId,
-          username: tip.username,
-          text: tip.text,
-          createdAt: tip.createdAt,
-          updatedAt: tip.updatedAt,
-          helpful: (result['helpful'] as int?) ?? tip.helpful,
-          notHelpful: (result['notHelpful'] as int?) ?? tip.notHelpful,
-          myVote: result['myVote'] as bool?,
-        );
-        _tipsOverride = next;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      showAppToast(
-        context,
-        message: 'Nie udało się zapisać głosu.',
         icon: AppToastIcon.error,
       );
     }
@@ -427,10 +361,7 @@ class _SpotCommunityPageState extends State<SpotCommunityPage> {
                                 },
                               ),
                               const SizedBox(height: 16),
-                              _CommunityOpinionTipsPanel(
-                                panelIndex: _communityPanelIndex,
-                                onPanelChanged: (value) =>
-                                    setState(() => _communityPanelIndex = value),
+                              _CommunityOpinionsPanel(
                                 average: avg,
                                 count: ratingCount,
                                 values: snapshot?.ratingAvg,
@@ -443,12 +374,6 @@ class _SpotCommunityPageState extends State<SpotCommunityPage> {
                                 reviews: _reviewsOverride,
                                 onVoteReview: _voteReview,
                                 onAddReviewComment: _addReviewComment,
-                                tips: _tipsOverride,
-                                showAddTip: _showAddTip,
-                                onToggleAddTip: () =>
-                                    setState(() => _showAddTip = !_showAddTip),
-                                onSubmitTip: _addTip,
-                                onVoteTip: _voteTip,
                               ),
                               if ((_community?.items ?? []).isNotEmpty) ...[
                                 const SizedBox(height: 16),
@@ -634,9 +559,7 @@ class _LocationCard extends StatelessWidget {
   }
 }
 
-class _CommunityOpinionTipsPanel extends StatelessWidget {
-  final int panelIndex;
-  final ValueChanged<int> onPanelChanged;
+class _CommunityOpinionsPanel extends StatelessWidget {
   final double? average;
   final int count;
   final SpotRatingAverages? values;
@@ -648,15 +571,8 @@ class _CommunityOpinionTipsPanel extends StatelessWidget {
   final List<SpotRatingReview> reviews;
   final void Function(SpotRatingReview, bool) onVoteReview;
   final Future<void> Function(SpotRatingReview, String) onAddReviewComment;
-  final List<SpotTip> tips;
-  final bool showAddTip;
-  final VoidCallback onToggleAddTip;
-  final Future<void> Function(String) onSubmitTip;
-  final Future<void> Function(SpotTip, bool) onVoteTip;
 
-  const _CommunityOpinionTipsPanel({
-    required this.panelIndex,
-    required this.onPanelChanged,
+  const _CommunityOpinionsPanel({
     required this.average,
     required this.count,
     required this.values,
@@ -668,11 +584,6 @@ class _CommunityOpinionTipsPanel extends StatelessWidget {
     required this.reviews,
     required this.onVoteReview,
     required this.onAddReviewComment,
-    required this.tips,
-    required this.showAddTip,
-    required this.onToggleAddTip,
-    required this.onSubmitTip,
-    required this.onVoteTip,
   });
 
   @override
@@ -689,85 +600,13 @@ class _CommunityOpinionTipsPanel extends StatelessWidget {
           draft: draft,
           onChange: onChange,
         ),
-        const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            color: const Color(0xFF0B1121),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: _SwitchTabButton(
-                  label: 'Opinie',
-                  active: panelIndex == 0,
-                  onTap: () => onPanelChanged(0),
-                ),
-              ),
-              Expanded(
-                child: _SwitchTabButton(
-                  label: 'Porady',
-                  active: panelIndex == 1,
-                  onTap: () => onPanelChanged(1),
-                ),
-              ),
-            ],
-          ),
-        ),
         const SizedBox(height: 10),
-        if (panelIndex == 0)
-          _ReviewsList(
-            reviews: reviews,
-            onVote: onVoteReview,
-            onAddComment: onAddReviewComment,
-          )
-        else
-          _TipsSection(
-            tips: tips,
-            showAdd: showAddTip,
-            onToggleAdd: onToggleAddTip,
-            onSubmit: onSubmitTip,
-            onVote: onVoteTip,
-          ),
+        _ReviewsList(
+          reviews: reviews,
+          onVote: onVoteReview,
+          onAddComment: onAddReviewComment,
+        ),
       ],
-    );
-  }
-}
-
-class _SwitchTabButton extends StatelessWidget {
-  final String label;
-  final bool active;
-  final VoidCallback onTap;
-
-  const _SwitchTabButton({
-    required this.label,
-    required this.active,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        decoration: BoxDecoration(
-          color: active ? const Color(0xFF3B82F6) : Colors.transparent,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Text(
-          label,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: active ? Colors.white : const Color(0xFF94A3B8),
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      ),
     );
   }
 }
@@ -1674,198 +1513,6 @@ class _FishCardState extends State<_FishCard> {
           ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _TipsSection extends StatelessWidget {
-  final List<SpotTip> tips;
-  final bool showAdd;
-  final VoidCallback onToggleAdd;
-  final Future<void> Function(String) onSubmit;
-  final Future<void> Function(SpotTip, bool) onVote;
-
-  const _TipsSection({
-    required this.tips,
-    required this.showAdd,
-    required this.onToggleAdd,
-    required this.onSubmit,
-    required this.onVote,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            const Expanded(
-              child: Text(
-                'Porady społeczności',
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
-              ),
-            ),
-            ElevatedButton(
-              onPressed: onToggleAdd,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF3B82F6),
-                foregroundColor: Colors.white,
-              ),
-              child: Text(showAdd ? 'Anuluj' : 'Dodaj poradę'),
-            ),
-          ],
-        ),
-        if (showAdd) ...[
-          const SizedBox(height: 8),
-          _AddTipForm(onSubmit: onSubmit),
-        ],
-        const SizedBox(height: 8),
-        if (tips.isEmpty)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFF1F2B48),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: const Text(
-              'Brak porad od społeczności.',
-              style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
-            ),
-          )
-        else
-          for (final tip in tips.take(10))
-            Container(
-              width: double.infinity,
-              margin: const EdgeInsets.only(bottom: 8),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: const Color(0xFF1F2B48),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Text(
-                        tip.username,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 12,
-                        ),
-                      ),
-                      const Spacer(),
-                      Text(
-                        '${tip.helpful} pomocnych',
-                        style: const TextStyle(
-                          color: Color(0xFF34D399),
-                          fontSize: 10,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    tip.text,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 12,
-                      height: 1.3,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      TextButton.icon(
-                        onPressed: tip.myVote == null ? () => onVote(tip, true) : null,
-                        icon: const Icon(Icons.thumb_up, size: 14),
-                        label: Text('Przydatna (${tip.helpful})'),
-                      ),
-                      TextButton.icon(
-                        onPressed: tip.myVote == null ? () => onVote(tip, false) : null,
-                        icon: const Icon(Icons.thumb_down, size: 14),
-                        label: Text('Nieprzydatna (${tip.notHelpful})'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-      ],
-    );
-  }
-}
-
-class _AddTipForm extends StatefulWidget {
-  final Future<void> Function(String) onSubmit;
-
-  const _AddTipForm({required this.onSubmit});
-
-  @override
-  State<_AddTipForm> createState() => _AddTipFormState();
-}
-
-class _AddTipFormState extends State<_AddTipForm> {
-  final TextEditingController _ctrl = TextEditingController();
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1F2B48),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-      ),
-      child: Column(
-        children: [
-          TextField(
-            controller: _ctrl,
-            minLines: 2,
-            maxLines: 4,
-            style: const TextStyle(color: Colors.white),
-            decoration: InputDecoration(
-              hintText: 'Dodaj poradę dla innych',
-              hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
-              filled: true,
-              fillColor: const Color(0xFF0B1121),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide.none,
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              onPressed: () async {
-                final text = _ctrl.text.trim();
-                if (text.length < 3) return;
-                await widget.onSubmit(text);
-                if (!mounted) return;
-                _ctrl.clear();
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF3B82F6),
-                foregroundColor: Colors.white,
-              ),
-              child: const Text('Opublikuj poradę'),
-            ),
-          ),
-        ],
       ),
     );
   }

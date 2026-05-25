@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../ui/app_theme.dart';
 import '../utils/constants.dart';
 
 class SectionHeader extends StatelessWidget {
@@ -16,6 +17,7 @@ class SectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = context.chrome;
     final actionLabel = this.actionLabel;
     return Row(
       children: [
@@ -31,10 +33,10 @@ class SectionHeader extends StatelessWidget {
         if (actionLabel != null)
           TextButton(
             onPressed: onAction,
-            child: Text(
+                child: Text(
               actionLabel,
-              style: const TextStyle(
-                color: AppColors.primary,
+              style: TextStyle(
+                color: chrome.sectionAction,
                 fontWeight: FontWeight.w700,
               ),
             ),
@@ -43,4 +45,3 @@ class SectionHeader extends StatelessWidget {
     );
   }
 }
-

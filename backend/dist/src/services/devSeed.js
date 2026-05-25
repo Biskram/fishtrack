@@ -6,13 +6,14 @@ export async function ensureDevSeed() {
         return;
     if ((process.env.AUTO_SEED ?? 'true') === 'false')
         return;
-    const passwordHash = await bcrypt.hash('password123', 10);
+    const passwordHash = await bcrypt.hash('1234', 10);
     const demoUsers = [
-        { email: 'demo1@fishtrack.app', username: 'Wędkarz#101', trustLevel: 'TRUSTED' },
-        { email: 'demo2@fishtrack.app', username: 'Wędkarz#102', trustLevel: 'NEW' },
-        { email: 'demo3@fishtrack.app', username: 'Wędkarz#103', trustLevel: 'NEW' },
-        { email: 'demo4@fishtrack.app', username: 'Wędkarz#104', trustLevel: 'VERIFIED' },
-        { email: 'demo5@fishtrack.app', username: 'Wędkarz#105', trustLevel: 'TRUSTED' },
+        { email: 'oliwier@fishtrack.app', username: 'Oliwier', trustLevel: 'TRUSTED' },
+        { email: 'marcel@fishtrack.app', username: 'Marcel', trustLevel: 'NEW' },
+        { email: 'bartek@fishtrack.app', username: 'Bartek', trustLevel: 'VERIFIED' },
+        { email: 'konto1@fishtrack.app', username: 'Konto1', trustLevel: 'NEW' },
+        { email: 'konto2@fishtrack.app', username: 'Konto2', trustLevel: 'TRUSTED' },
+        { email: 'konto3@fishtrack.app', username: 'Konto3', trustLevel: 'NEW' },
     ];
     const seedSpots = [
         { nameKey: 'wisła – warszawa', name: 'Wisła – Warszawa', lat: 52.2297, lng: 21.0122, region: 'Mazowieckie' },
